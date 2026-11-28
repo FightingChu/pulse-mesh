@@ -160,11 +160,13 @@ func withRecovery(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if err := recover(); err != nil {
-				rec, logged := w.(*statusRecorder)
-				if err == http.ErrAbortHandler || (logged && rec.responseStarted()) {
+				if err == http.ErrAbortHandler {
 					panic(http.ErrAbortHandler)
 				}
 				log.Printf("panic %q %q: %q\n%s", r.Method, r.URL.Path, fmt.Sprint(err), debug.Stack())
+				if rec, logged := w.(*statusRecorder); logged && rec.responseStarted() {
+					panic(http.ErrAbortHandler)
+				}
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 			}
 		}()
