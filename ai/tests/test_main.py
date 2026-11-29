@@ -124,6 +124,32 @@ class AssessTest(unittest.TestCase):
                 self.assertEqual(result["z"], round(expected, 3))
                 self.assertEqual(result["level"], "critical")
 
+    def test_integer_baselines_preserve_small_anomalies(self):
+        history = [-1, 0, 1, 0]
+        for offset in (10**16, -(10**16), 10**100 + 1, -(10**100) - 1, 10**308):
+            for value, level in ((2, "normal"), (4, "warning"), (5, "critical"), (-4, "warning")):
+                with self.subTest(offset=offset, value=value):
+                    values = [offset + item for item in history + [value]]
+                    expected = value / math.sqrt(0.5)
+                    self.assertAlmostEqual(main.zscore(values[-1], values[:-1]), expected, places=12)
+                    result = main.assess("motor-01", "vibration_rms", values)
+                    self.assertEqual(result["z"], round(expected, 3))
+                    self.assertEqual(result["level"], level)
+                    self.assertEqual(result["last"], offset + value)
+                    self.assertTrue(math.isfinite(result["rms"]))
+
+    def test_integer_offset_overflow_preserves_finite_score(self):
+        history = [10**308, 10**308, 8 * 10**307]
+        value = -(10**308)
+        with localcontext() as context:
+            context.prec = 80
+            mean = sum(Decimal(item) for item in history) / len(history)
+            deviation = (sum((Decimal(item) - mean) ** 2 for item in history) / len(history)).sqrt()
+            expected = float((Decimal(value) - mean) / deviation)
+        result = main.assess("motor-01", "vibration_rms", history + [value])
+        self.assertEqual(result["z"], round(expected, 3))
+        self.assertEqual(result["level"], "critical")
+
     def test_diagnose_rejects_non_numeric_frequencies(self):
         for field in ("sample_rate_hz", "rotation_hz"):
             for invalid in (True, False, None, "1000", [], {}, 10**400, float("inf"), float("nan")):

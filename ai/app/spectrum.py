@@ -51,7 +51,11 @@ def _spectrum_features(values, sample_rate_hz):
     if sample_rate_hz <= 0:
         raise ValueError("sample_rate_hz must be positive")
 
-    offset = min(values) / 2.0 + max(values) / 2.0
+    minimum, maximum = min(values), max(values)
+    if all(isinstance(value, int) for value in values):
+        offset = (minimum + maximum) // 2
+    else:
+        offset = minimum / 2.0 + maximum / 2.0
     shifted = [value - offset for value in values]
     scale = max(abs(value) for value in shifted)
     if scale == 0.0:

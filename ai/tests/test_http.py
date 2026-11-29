@@ -539,6 +539,28 @@ class HTTPTest(unittest.TestCase):
                     self.assertEqual(payload["level"], level)
                     self.assertEqual(payload["last"], values[-1])
 
+    def test_post_preserves_integer_baselines(self):
+        for offset in (10**16, -(10**16), 10**100 + 1):
+            for path, signal in (("/assess", [-1, 0, 1, 0, 4]), ("/spectrum", [1, 0, -1, 0] * 256)):
+                with self.subTest(path=path, offset=offset):
+                    request = urllib.request.Request(
+                        self.base + path,
+                        data=json.dumps({"device_id": "motor-01", "values": [offset + item for item in signal]}).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        self.assertEqual(response.status, 200)
+                        payload = json.load(response)
+                    if path == "/assess":
+                        self.assertEqual(payload["last"], offset + 4)
+                        self.assertEqual(payload["z"], round(4 / math.sqrt(0.5), 3))
+                        self.assertEqual(payload["level"], "warning")
+                    else:
+                        self.assertEqual(payload["dominant_hz"], 250.0)
+                        self.assertEqual(payload["peak_amplitude"], 1.0)
+                        self.assertEqual(payload["high_band"], 1.0)
+                        self.assertEqual(payload["fault"], "bearing_wear")
+
     def test_post_rejects_invalid_sample_types(self):
         invalid_values = [None, False, 0, "", {}, {"0": 0}]
         invalid_values.extend(

@@ -49,6 +49,17 @@ class SpectrumTest(unittest.TestCase):
                 self.assertAlmostEqual(expected["peak_amplitude"] / amplitude, 1.0, places=12)
                 self.assertEqual(spectrum.diagnose(shifted, RATE, 25.0), expected)
 
+    def test_integer_dc_offsets_preserve_small_vibrations(self):
+        for cycle in ((1, -1), (1, 0, -1, 0), (1, 0, 0, -2)):
+            values = list(cycle) * (N // len(cycle))
+            expected = spectrum.diagnose(values, RATE, 25.0)
+            for offset in (10**16, -(10**16), 10**100 + 1, -(10**100) - 1, 10**308):
+                with self.subTest(cycle=cycle, offset=offset):
+                    shifted = [offset + value for value in values]
+                    self.assertEqual(spectrum.diagnose(shifted, RATE, 25.0), expected)
+                    self.assertEqual(spectrum.analyze(shifted, RATE),
+                                     {key: value for key, value in expected.items() if key != "fault"})
+
     def test_fft_rejects_bad_length(self):
         with self.assertRaises(ValueError):
             spectrum.fft([1.0, 2.0, 3.0])

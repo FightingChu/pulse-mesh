@@ -32,8 +32,12 @@ def baseline(values):
 def zscore(value, history):
     if len(history) < MIN_HISTORY:
         return 0.0
-    offset = min(history) / 2.0 + max(history) / 2.0
-    if math.isfinite(value - offset):
+    minimum, maximum = min(history), max(history)
+    if isinstance(value, int) and all(isinstance(item, int) for item in history):
+        offset = (minimum + maximum) // 2
+    else:
+        offset = minimum / 2.0 + maximum / 2.0
+    if is_finite_number(value - offset):
         value -= offset
         history = [item - offset for item in history]
     scale = max(abs(value), *(abs(item) for item in history))
