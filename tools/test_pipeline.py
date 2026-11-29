@@ -136,17 +136,32 @@ class PipelineTest(unittest.TestCase):
         cached_diagnosis = json.loads(pending[1][1])
         self.assertEqual(len(cached_diagnosis["values"]), 1024)
         self.assertEqual(ai_calls, [])
+        legacy_sample = {
+            "device_id": "legacy-motor", "event_id": "legacy-tabbed",
+            "metric": "vibration_rms", "value": 4.8, "level": "critical", "temp_c": 55.0,
+        }
+        legacy_body = ("\t " + json.dumps(legacy_sample, separators=(",\t", ":\t")) + "\t").encode()
+        cache.write_bytes(legacy_body + b"\n" + cache.read_bytes())
+        pending.insert(0, [b"/api/v1/samples", legacy_body])
 
         reservation.close()
         cloud = start_cloud("cloud-first.log")
         replay_output = run_edge()
-        self.assertIn("replayed 2 cached samples", replay_output)
+        self.assertIn("replayed 3 cached samples", replay_output)
         self.assertIn("diagnose sent: 1024 points", replay_output)
         self.assertFalse(cache.exists(), "successful replay left the outbox behind")
         saved = snapshot()
-        self.assertEqual(len(saved["samples"]), 2)
+        self.assertEqual(len(saved["samples"]), 3)
         self.assertEqual(len(saved["diagnoses"]), 2)
-        self.assertEqual(len(saved["alerts"]), 2)
+        self.assertEqual(len(saved["alerts"]), 3)
+        legacy_stored = next(item for item in saved["samples"] if item["event_id"] == legacy_sample["event_id"])
+        for field, value in legacy_sample.items():
+            self.assertEqual(legacy_stored[field], value)
+        self.assertTrue(legacy_stored["ts"])
+        legacy_alert = next(item for item in saved["alerts"] if item["event_id"] == legacy_sample["event_id"])
+        self.assertEqual(legacy_alert["device_id"], legacy_sample["device_id"])
+        self.assertEqual(legacy_alert["level"], "critical")
+        self.assertEqual(legacy_alert["value"], legacy_sample["value"])
         self.assertIn(cached_sample["event_id"], {item["event_id"] for item in saved["samples"]})
         self.assertIn(cached_diagnosis["event_id"], {item["event_id"] for item in saved["diagnoses"]})
         self.assertEqual(ai_calls, ["/spectrum", "/spectrum"])
@@ -180,6 +195,7 @@ class PipelineTest(unittest.TestCase):
         stop_cloud(cloud)
         start_cloud("cloud-restored.log")
         self.assertEqual(snapshot(), saved)
+        restored_journals = {path: path.read_bytes() for path in journals}
         for route, body in pending:
             status, response = request(route.decode("ascii"), body)
             self.assertEqual(status, 200)
@@ -187,11 +203,17 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(response["stored"], 0)
                 self.assertEqual(response["duplicates"], 1)
                 self.assertEqual(response["alerts"], [])
+            elif route == b"/api/v1/samples":
+                self.assertTrue(response["duplicate"])
+                self.assertIsNone(response["alert"])
+                self.assertEqual(response["stored"], len(saved["samples"]))
             else:
                 self.assertTrue(response["duplicate"])
                 self.assertIsNone(response["alert"])
                 self.assertEqual(response["diagnosis"]["event_id"], cached_diagnosis["event_id"])
         self.assertEqual(snapshot(), saved)
+        for path, content in restored_journals.items():
+            self.assertEqual(path.read_bytes(), content, "retry after restart changed " + path.name)
         self.assertEqual(ai_calls, ["/spectrum", "/spectrum"], "duplicate diagnosis reached AI after restart")
 
         for rate, reported in ((240.009, 120.0), (240.011, 120.01), (240.03, 120.02), (1000, 500.0)):
