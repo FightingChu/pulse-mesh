@@ -25,6 +25,8 @@ spec:
           ports:
             - containerPort: {{ .Values.service.targetPort }}
           env:
+            - name: PULSE_ADDR
+              value: ":{{ .Values.service.targetPort }}"
             - name: PULSE_AI_URL
               value: "http://{{ .Release.Name }}-ai:8000"
           {{- if .Values.persistence.enabled }}

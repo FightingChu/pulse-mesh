@@ -253,6 +253,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 32. 2026-11-29 接续阶段修复 Helm 关闭持久化后仍引用 PVC 的问题：pvc.yaml 已受 persistence.enabled 控制，但 Deployment 原先无条件设置 PULSE_DATA_DIR、挂载并引用 PVC。现让这些字段跟随同一开关，关闭时使用现有内存模式。新增 Go 标准模板分支回归，开启/关闭两分支、格式与 vet 检查通过；仅对未改动的 YAML 格式化函数使用替身。本机未找到 Helm，未运行 helm template/lint、完整 YAML/schema 或集群验证，未安装工具，未部署；其他语言业务套件未重跑。运行方式见 docs/dev-setup.md。
 
+33. 2026-11-29 接续阶段修复 Helm targetPort 与进程监听端口不一致：原模板只修改容器、Service 和探针端口，未设置 PULSE_ADDR，云端仍默认监听 8080。现将 PULSE_ADDR 设为同一 targetPort；扩展本地 Go 模板回归覆盖 8080/9090 和持久化开启/关闭组合，格式、回归及 vet 检查通过。未运行 Helm 渲染、完整 YAML/schema 校验或集群部署，未安装工具；其他语言业务套件未重跑。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。

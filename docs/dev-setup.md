@@ -77,7 +77,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Pipeline regression failed' }
 
 ## 持久化模板分支检查
 
-`infra/helm/pulse-mesh/tests/persistence_test.go` 使用 Go 标准模板引擎检查现有持久化开关：关闭时不创建或引用 PVC，也不设置日志目录；开启时保留对应资源。测试只为未改动的 `toYaml` / `nindent` 提供简化替身，不能代替 `helm template`、`helm lint`、完整 YAML/schema 校验或集群部署验证。
+`infra/helm/pulse-mesh/tests/persistence_test.go` 使用 Go 标准模板引擎检查现有持久化开关：关闭时不创建或引用 PVC，也不设置日志目录；开启时保留对应资源。同时检查默认与自定义 targetPort 对应的监听地址、容器端口、探针和 Service 目标端口一致。测试只为未改动的 `toYaml` / `nindent` 提供简化替身，不能代替 `helm template`、`helm lint`、完整 YAML/schema 校验或集群部署验证。
 
 ```powershell
 Set-Location 'E:\项目开发\pulse-mesh\infra\helm\pulse-mesh\tests'

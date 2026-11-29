@@ -2,6 +2,7 @@ package chart_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func TestPersistenceSwitchKeepsDeploymentAndClaimConsistent(t *testing.T) {
 				"Values": map[string]any{
 					"replicaCount":       1,
 					"image":              map[string]any{"repository": "pulse-mesh/cloud", "tag": "0.1.0", "pullPolicy": "IfNotPresent"},
-					"service":            map[string]any{"targetPort": 8080},
+					"service":            map[string]any{"type": "ClusterIP", "port": 80, "targetPort": 8080},
 					"persistence":        map[string]any{"enabled": enabled, "size": "1Gi", "storageClass": ""},
 					"podSecurityContext": map[string]any{}, "resources": map[string]any{},
 				},
@@ -63,6 +64,19 @@ func TestPersistenceSwitchKeepsDeploymentAndClaimConsistent(t *testing.T) {
 			for _, marker := range []string{"name: PULSE_AI_URL", "http://test-ai:8000", "path: /health/ready", "path: /health/live"} {
 				if !strings.Contains(deployment, marker) {
 					t.Errorf("persistence=%v lost %q", enabled, marker)
+				}
+			}
+			for _, port := range []int{8080, 9090} {
+				values["Values"].(map[string]any)["service"].(map[string]any)["targetPort"] = port
+				deployment, service := render("deployment.yaml"), render("service.yaml")
+				wantAddress := fmt.Sprintf("- name: PULSE_ADDR\n              value: \":%d\"", port)
+				if !strings.Contains(deployment, wantAddress) {
+					t.Errorf("persistence=%v targetPort=%d: cloud listener is not configured", enabled, port)
+				}
+				if !strings.Contains(deployment, fmt.Sprintf("containerPort: %d", port)) ||
+					strings.Count(deployment, fmt.Sprintf("              port: %d\n", port)) != 2 ||
+					!strings.Contains(service, fmt.Sprintf("targetPort: %d", port)) {
+					t.Errorf("persistence=%v targetPort=%d: service/container/probe ports differ", enabled, port)
 				}
 			}
 		})
