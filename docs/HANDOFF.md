@@ -249,6 +249,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 30. 2026-11-29 接续阶段补充 AI HTTP 正文截断回归：真实 TCP 响应携带完整合法 JSON，但 Content-Length 少收一字节或 chunked 缺少结束块时，验证云端返回 502、后续熔断返回 503、不保存诊断或告警；完整的两类响应作为正向对照。现有业务实现已正确处理，本阶段仅补测试和文档。实际通过 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz；其他语言、完整跨语言链路及部署未重跑。
 
+31. 2026-11-29 接续阶段修正移动端 release URL 异常测试的调用方式：原测试先执行 parseApiBase 再传给 throwsFormatException，异常会在匹配器接管前抛出；现改为传入闭包，拒绝 HTTP 的断言保持不变。已静态核对实现、同文件其他异常断言和差异；Flutter/Dart 命令仍不在 PATH，未安装 SDK，未运行 flutter test，不能视为移动端测试通过。本阶段不改业务实现。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。

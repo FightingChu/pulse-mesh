@@ -9,7 +9,7 @@ void main() {
   test('API base validation rejects user info and unsupported schemes', () {
     expect(() => parseApiBase('https://user:pass@example.com'), throwsFormatException);
     expect(() => parseApiBase('ftp://example.com'), throwsFormatException);
-    expect(parseApiBase('http://10.0.2.2:8080', isRelease: true), throwsFormatException);
+    expect(() => parseApiBase('http://10.0.2.2:8080', isRelease: true), throwsFormatException);
     expect(parseApiBase('https://example.com/base').scheme, 'https');
   });
 
