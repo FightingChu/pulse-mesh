@@ -10,7 +10,7 @@ This project is sponsored by the [ApophisCode](https://www.apophiscode.com) Seed
 
 工业设备健康监测：振动 / 温度 / 电流 -> 边缘判断 -> 云端聚合 -> 手机告警。
 
-架构：ESP32 节点(C++) -> Rust 网关 -> Go 云端(K8s) -> Python AI -> Flutter App
+目标架构：ESP32 节点(C++) -> Rust 网关 -> Go 云端(K8s) -> Python AI -> Flutter App。目前 C++ 为主机模拟器，Rust 自行生成遥测和波形；真实 ESP32 采样接入待完成。
 
 仓库：[GitHub](https://github.com/FightingChu/pulse-mesh) | [Gitee](https://gitee.com/cwyay/pulse-mesh)
 
@@ -26,7 +26,7 @@ This project is sponsored by the [ApophisCode](https://www.apophiscode.com) Seed
 - 网关按批发送遥测（`POST /api/v1/samples/batch`），减少连接与落盘同步次数
 - 样本和诊断列表支持有界 `limit=1..100` 查询
 - 云端每批样本一次 JSONL append/fsync，整批落盘成功后才确认
-- 网关设备 ID、采样数、间隔、采样率与转频通过 `PULSE_EDGE_*` 环境变量配置并校验
+- 网关设备 ID、遥测条数、间隔、采样率与转频分别通过 `PULSE_EDGE_DEVICE_ID`、`PULSE_SAMPLE_COUNT`、`PULSE_SAMPLE_INTERVAL_MS`、`PULSE_SAMPLE_RATE_HZ`、`PULSE_ROTATION_HZ` 配置并校验
 - 设置 `PULSE_DATA_DIR` 开启 JSONL 持久化；Compose/Helm 已挂载 `pulse-data` 卷
 - AI 熔断冷却保护；云端最多并发处理 4 个诊断请求
 - AI HTTP 并发 worker 有上限，过载明确返回 503 并提示重试
@@ -38,7 +38,8 @@ This project is sponsored by the [ApophisCode](https://www.apophiscode.com) Seed
 - `mobile/` Flutter，巡检样本、告警确认、频谱诊断历史、下拉刷新与离线状态
 - `mobile/android/` Android INTERNET 权限与网络安全配置；debug 仅允许模拟器访问 `10.0.2.2` 明文 HTTP，release 默认要求 HTTPS
 - `infra/` docker-compose + K8s Deployment
-- `tools/verify.ps1` 一键跑全部检查
+- `tools/verify.ps1` 本机基础检查脚本；完整检查范围见下方说明
+- `tools/test_pipeline.py` 实际 Rust → Go → Python 链路、离线重放与重启恢复回归
 - `docs/dev-setup.md` 工具链安装 + 中文路径坑
 
 ## 跑起来
@@ -77,10 +78,12 @@ curl -X POST http://127.0.0.1:8080/api/v1/diagnose -H "Content-Type: application
 curl "http://127.0.0.1:8080/api/v1/diagnoses?device=motor-01"
 ```
 
-验证：
+本机基础检查（依赖 `py` launcher）：
 ```
 pwsh tools/verify.ps1
 ```
+
+该脚本不覆盖全部 CI 检查，且缺少 Rust/C++ 工具链时会跳过对应部分。完整命令以 [CI 配置](.github/workflows/ci.yml) 为准；固件输出测试见 [firmware/README.md](firmware/README.md)，跨语言回归见 [开发环境](docs/dev-setup.md#跨语言链路回归)。本机 `py` 不可用时，按 [HANDOFF.md](docs/HANDOFF.md) 中的绝对解释器路径运行 Python 检查。
 
 没有硬件时造数据：
 ```
@@ -88,10 +91,11 @@ cd cloud
 go run ./cmd/simulator -ticks 30 -interval 500ms
 ```
 
-端到端：
+本机链路（分别在独立终端启动，Python 不在 PATH 时使用实际解释器路径）：
 ```
-cd cloud; go run ./cmd/api            # 终端 A
-cd edge;  cargo run                   # 终端 B，输出 forwarded tick=...
+cd ai; python app/main.py            # 终端 A
+cd cloud; go run ./cmd/api            # 终端 B
+cd edge; cargo run                   # 终端 C，输出 forwarded batch samples=... 和 diagnose sent: ...
 curl "http://127.0.0.1:8080/api/v1/samples?device=motor-01"
 ```
 停掉云端再 `cargo run`，数据落 `cache.jsonl`；云端恢复后下次启动先回放再发新数据。
@@ -105,8 +109,8 @@ curl "http://127.0.0.1:8080/api/v1/samples?device=motor-01"
 
 ## 验证状态
 
-- 最近一次本机验证：Go `go vet ./...`、`go test ./...`、`go test -race ./...` 及三项 HTTP fuzz target 均通过；Python **72** 项 unittest 通过；Rust **25** 项单元测试、**3** 项 JSON 编码测试、**11** 项 outbox 测试和 **2** 项波形测试通过，并通过 `cargo fmt --all -- --check`；C++ 固件 CTest 和模拟器输出回归通过
-- 未验证：Flutter（本机未装）、Docker / K8s 部署（本机无 Docker）
+- 分阶段验证记录、执行命令及未验证范围见 [HANDOFF.md](docs/HANDOFF.md)。不同阶段运行的套件不同，历史测试数量不代表当前提交全量通过。
+- 待验证：Flutter 控件/API、Android 构建与运行、真实 ESP32 采样与工具链、Docker / K8s 部署。
 
 工具链安装见 `docs/dev-setup.md`。中文路径会让 MinGW / Rust 链接器读不到文件，用 ASCII junction 构建。
 

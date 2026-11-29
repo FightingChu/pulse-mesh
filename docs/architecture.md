@@ -1,16 +1,12 @@
 # 架构
 
-节点(C++) 采样振动 RMS + 温度 + 电流，tick=42 模拟故障，输出 JSON 行。
-网关(Rust) 聚合转发 Go 云端，云端挂了就写 cache.jsonl 离线缓存。
-云端(Go) /api/v1/samples 收数，/health 探活，内存 Store 保留最近 10000 条。
-AI(Python) 用历史基线做流式异常检测：z = (当前值 - 历史均值) / 历史标准差。
-App(Flutter) 拉 /api/v1/samples 列表展示，离线显示 offline。
+C++ 主机模拟器计算振动 RMS，携带温度并输出 JSON 行，tick=42 模拟故障；尚未接入真实 ESP32 驱动。Rust 网关当前自行生成遥测和诊断波形，按批转发 Go 云端，失败时写 cache.jsonl 离线缓存。Go 提供样本、告警、诊断、健康检查和指标接口，样本 Store 保留最近 10000 条。Python 提供历史基线 z-score 与频谱分析；Flutter 已编写巡检、告警确认和诊断页面，运行验证仍待 SDK 环境。
 
 移动端巡检刷新成功后，若当前筛选设备已不在返回数据中，筛选自动恢复为“全部设备”，包括返回空列表的情况；设备仍存在时保留选择，刷新失败时保留已有列表与筛选。该状态变更与新数据同时更新，避免下拉框引用已不存在的设备选项。对应控件回归已编写，尚待具备 Flutter SDK 的环境运行。
 
 # 频谱分析
 
-节点以 1 kHz 采样 1024 点，加 Hann 窗后做 radix-2 FFT，输出主频、峰值幅度和三个频带能量占比。
+主机模拟器生成 1 kHz、1024 点波形，加 Hann 窗后做 radix-2 FFT，输出主频、峰值幅度和三个频带能量占比。
 频带划分为 0-10 Hz、10-100 Hz、100-500 Hz，C++ 与 Python 实现同一套判据：
 
 - high_band > 0.25 -> bearing_wear
@@ -34,12 +30,9 @@ GET /api/v1/alerts?device=motor-01&include_acked=1 查询，POST /api/v1/alerts/
 
 # 诊断链路
 
-网关（Rust）先按 1 kHz 采 1024 点波形，发到云端 POST /api/v1/diagnose，云端转发给 AI 的 POST /spectrum，
-拿回主频、频带能量和故障类型，落库后按故障等级自动生成告警：
+网关（Rust）默认生成 1 kHz、1024 点波形，发到云端 POST /api/v1/diagnose，云端转发给 AI 的 POST /spectrum，拿回主频、频带能量和故障类型，落库后按故障等级自动生成告警。
 
-网关设备、采样数、采样周期、采样率和转频分别由 PULSE_EDGE_DEVICE_ID、PULSE_SAMPLE_COUNT、
-PULSE_SAMPLE_INTERVAL_MS、PULSE_SAMPLE_RATE_HZ、PULSE_ROTATION_HZ 配置。诊断采样率至少 240 Hz，
-以捕获 120 Hz 轴承特征；AI 和云端 API 使用相同下限。采样点数 1-100，采样率需满足转频 Nyquist 条件。默认一轮 10 点、每点 200 ms。
+网关设备、每轮遥测条数、遥测间隔、波形采样率和转频分别由 PULSE_EDGE_DEVICE_ID、PULSE_SAMPLE_COUNT、PULSE_SAMPLE_INTERVAL_MS、PULSE_SAMPLE_RATE_HZ、PULSE_ROTATION_HZ 配置。每轮遥测条数为 1-100，默认 10 条、间隔 200 ms；诊断波形固定 1024 点。诊断采样率至少 240 Hz，以捕获 120 Hz 轴承特征，并须满足转频 Nyquist 条件；AI 和云端 API 使用相同下限。
 
 Rust 波形合成先计算频率与采样率之比，再生成逐点相位，避免合法大频率配置在中间乘法中溢出成 `NaN`；普通配置仍保留基频、二次谐波和 120 Hz 轴承分量。
 
@@ -179,14 +172,10 @@ Python AI 的 GET 请求目标解析失败（例如绝对 URL 中 IPv6 方括号
 
 # 验证
 
-Go：go test ./...（httpapi 4 个 + ingest 4 个）
-Python：py -m unittest discover -s tests -v（10 个）
-一键：pwsh tools/verify.ps1
+各模块完整检查命令见 [CI 配置](../.github/workflows/ci.yml)，Windows 工具路径与分阶段执行记录见 [HANDOFF.md](HANDOFF.md)。`tools/verify.ps1` 只覆盖基础检查，不包含 Go race/fuzz、Python 编译检查、Rust 格式检查、C++ CTest/JSON 输出回归或跨语言回归；缺少 Rust/C++ 工具链时还会跳过对应部分。跨语言回归运行方式见 [开发环境](dev-setup.md#跨语言链路回归)，固件主机验证见 [固件说明](../firmware/README.md)。
 
-# MVP 计划
+# 待接入与验证
 
-1. 本机跑通 Go + Python，curl 验证收数和判分。
-2. 装 Rust 后 cargo run 网关，断云端验证离线缓存。
-3. 装 C++ 工具链后 cmake 构建固件模拟器。
-4. 装 Flutter 后跑 App，看 motor-01 曲线和告警。
-5. 上 K8s + Prometheus，再做振动频谱分类。
+- 真实 ESP32 采样驱动、板端工具链与硬件验证。
+- Flutter 控件/API 回归、Android 构建与实际运行。
+- Docker / K8s / Helm 部署及 Prometheus 接入验证。
