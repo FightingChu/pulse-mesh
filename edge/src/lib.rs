@@ -29,7 +29,19 @@ pub struct EdgeConfig {
 
 impl EdgeConfig {
     pub fn from_env() -> Result<Self, String> {
-        Self::from_lookup(|key| std::env::var(key).ok())
+        let mut invalid_key = None;
+        let config = Self::from_lookup(|key| match std::env::var(key) {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                invalid_key = Some(key.to_string());
+                None
+            }
+        });
+        if let Some(key) = invalid_key {
+            return Err(format!("{key} must contain valid Unicode"));
+        }
+        config
     }
 
     pub fn from_lookup(mut get: impl FnMut(&str) -> Option<String>) -> Result<Self, String> {

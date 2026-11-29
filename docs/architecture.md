@@ -34,6 +34,8 @@ GET /api/v1/alerts?device=motor-01&include_acked=1 查询，POST /api/v1/alerts/
 
 网关设备、每轮遥测条数、遥测间隔、波形采样率和转频分别由 PULSE_EDGE_DEVICE_ID、PULSE_SAMPLE_COUNT、PULSE_SAMPLE_INTERVAL_MS、PULSE_SAMPLE_RATE_HZ、PULSE_ROTATION_HZ 配置。每轮遥测条数为 1-100，默认 10 条、间隔 200 ms；诊断波形固定 1024 点。诊断采样率至少 240 Hz，以捕获 120 Hz 轴承特征，并须满足转频 Nyquist 条件；AI 和云端 API 使用相同下限。
 
+网关读取环境变量时区分未设置与非法 Unicode：只有未设置时使用缺省值；非法编码返回包含变量名的配置错误，不静默切换云端地址、设备标识或缓存路径。合法 Unicode 缓存路径继续接受，设备 ID 的原 ASCII 限制保持不变。
+
 Rust 波形合成先计算频率与采样率之比，再生成逐点相位，避免合法大频率配置在中间乘法中溢出成 `NaN`；普通配置仍保留基频、二次谐波和 120 Hz 轴承分量。
 
 Rust 诊断请求对绝对值至少 `1e16` 的采样点使用可还原原始浮点数的科学计数法，其余点保持四位小数，避免合法大幅值的 1024 点波形因展开定点数字而超过 API 和缓存的 128 KiB 上限。JSON 字段和数值类型不变，缓存仍保留原请求正文。
