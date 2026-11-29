@@ -131,6 +131,70 @@ func TestStoresRejectOversizedTailWithoutLosingData(t *testing.T) {
 	}
 }
 
+func TestStoresRejectNullRecordsWithoutChangingJournal(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		record string
+		open   func(string) error
+	}{
+		{"samples", `{"device_id":"motor-01","event_id":"saved","metric":"vibration","value":0}`, func(path string) error {
+			store, err := ingest.OpenStore(path)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+		{"diagnoses", `{"device_id":"motor-01","event_id":"saved","fault":"normal","peak_amplitude":0}`, func(path string) error {
+			store, err := diagnose.OpenStore(path, 10)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+		{"alerts", `{"type":"create","alert":{"id":"alert-1","device_id":"motor-01","value":0}}`, func(path string) error {
+			store, err := alerts.OpenStore(path, time.Minute)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+	} {
+		for _, invalid := range []string{"null", " \t null \t ", "[]", "0", `"record"`} {
+			for _, position := range []string{"only", "first", "last"} {
+				t.Run(fmt.Sprintf("%s/%s/%s", scenario.name, invalid, position), func(t *testing.T) {
+					original := invalid + "\n"
+					if position == "first" {
+						original += scenario.record + "\n"
+					} else if position == "last" {
+						original = scenario.record + "\n" + original
+					}
+					path := filepath.Join(t.TempDir(), scenario.name+".jsonl")
+					if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := scenario.open(path); err == nil {
+						t.Error("non-object journal record was accepted")
+					}
+					content, err := os.ReadFile(path)
+					if err != nil || string(content) != original {
+						t.Errorf("rejected journal changed: content=%q err=%v", content, err)
+					}
+				})
+			}
+		}
+		t.Run(scenario.name+"/zero-valued-object", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), scenario.name+".jsonl")
+			original := "\n \t" + scenario.record + "\t \n\n"
+			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := scenario.open(path); err != nil {
+				t.Fatalf("valid zero-valued record rejected: %v", err)
+			}
+		})
+	}
+}
+
 func omitFinalDelimiter(t *testing.T, path string) {
 	t.Helper()
 	content, err := os.ReadFile(path)

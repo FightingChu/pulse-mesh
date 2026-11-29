@@ -66,11 +66,14 @@ func (s *Store) load(file *os.File) error {
 		if len(scanner.Bytes()) == 0 {
 			continue
 		}
-		var result Result
+		var result *Result
 		if err := json.Unmarshal(scanner.Bytes(), &result); err != nil {
 			return fmt.Errorf("decode diagnosis store: %w", err)
 		}
-		s.addMemory(result)
+		if result == nil {
+			return fmt.Errorf("decode diagnosis store: record must not be null")
+		}
+		s.addMemory(*result)
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read diagnosis store: %w", err)

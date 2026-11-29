@@ -71,11 +71,14 @@ func (s *Store) load(file *os.File) error {
 		if len(scanner.Bytes()) == 0 {
 			continue
 		}
-		var sample Sample
+		var sample *Sample
 		if err := json.Unmarshal(scanner.Bytes(), &sample); err != nil {
 			return fmt.Errorf("decode sample store: %w", err)
 		}
-		s.addMemory(sample)
+		if sample == nil {
+			return fmt.Errorf("decode sample store: record must not be null")
+		}
+		s.addMemory(*sample)
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read sample store: %w", err)
