@@ -167,6 +167,8 @@ func withRecovery(next http.Handler) http.Handler {
 				if rec, logged := w.(*statusRecorder); logged && rec.responseStarted() {
 					panic(http.ErrAbortHandler)
 				}
+				w.Header().Del("Content-Length")
+				w.Header().Del("Content-Encoding")
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 			}
 		}()
