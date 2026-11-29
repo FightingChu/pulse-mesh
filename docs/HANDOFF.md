@@ -1,0 +1,215 @@
+# PulseMesh 开发交接
+
+交接日期：2026-11-29（Asia/Shanghai）。本文件用于从当前聊天切换到新窗口继续开发；它记录工作上下文，不替代新窗口里的直接用户指令和实际仓库状态。
+
+## 1. 接手时先看这里
+
+- 项目目录：`E:\项目开发\pulse-mesh`；Windows / PowerShell。
+- 分支：`main`；跟踪分支为 `gitee/main`，另有 `github` 远端。
+- 本交接文档编写前的代码提交：`09a71043f2a0da4c5af96f1b9370c463046996e3`（`fix: clear stale mobile device filters after refresh`）。本轮已用 `git ls-remote` 确认 GitHub、Gitee 的 `main` 均指向此提交。
+- 文档编写前工作区干净，没有未提交业务代码、未完成合并或待处理的 Git 失败。此前中断留下的移动端改动已经提交并同步，不要再提交同一阶段。
+- 此文档会作为后续独立文档提交同步，所以接手时 `HEAD` 应比上述代码提交更新；以实际日志为准。
+- 自动化 `pulsemesh`（名称“PulseMesh 持续开发与同步”）本轮读取到的实际状态为 **PAUSED**，不是启用中。旧聊天 ID：`01a1ca00-b2b6-7283-b3e3-a7c0c0b7d923`；原间隔为 10 分钟。不要根据更早的聊天结论声称自动接续仍在运行。
+- Flutter / Dart 未安装或未在当前 PATH 提供，用户明确要求先写代码、不安装 SDK；最新移动端控件回归尚未运行。
+
+## 2. 用户目标与工作方式
+
+用户希望持续开发一个囊括 C/C++、Go、Rust、Python、移动端、嵌入式及云原生的工业巡检项目。现有底层使用 C++，尚无独立 `.c` 源文件。用户多次明确授权：自行选择有证据的缺陷或现有功能的必要改进，每完成一个阶段就提交，并正常推送 GitHub 和 Gitee；不要反复询问是否继续、是否提交。
+
+继续采用“核对状态 → 阅读调用路径 → 用回归证明问题 → 最小实现 → 相关验证 → 审查差异 → 精确暂存 → 提交 → 双端推送 → 核对远端”的节奏。不要为了持续运行而堆砌未经论证的功能、重复检查未变化的代码或重复提交。
+
+用户的边界要求：
+
+- 只使用已安装的工具链，不安装 SDK、包或新依赖。缺少环境的部分可写代码，但必须明确哪些未编译、未运行、未验证，不能称测试通过。
+- 新依赖、未请求的公共 API / schema / 持久化格式调整，先说明并取得用户确认。
+- 保留用户及远端已有改动；不删除数据、不改写历史、不强推、不擅自重置或覆盖文件。
+- 不改 `AGENTS.md`、`CLAUDE.md`、代理设置、hooks、`.gitignore` 或门禁/CI 配置；不通过放宽断言、跳过测试、`--no-verify`、增加超时等方式绕过失败。
+- 所有命令无人值守运行，不等待交互输入；Git 使用非交互 SSH。
+- **任何 Git 步骤失败，立即停止并报告错误和当前已知状态；不要自动重试、换协议、rebase、强推或“补一个提交绕过”。等待用户直接确认恢复，定时触发不算授权。**
+- 提交前检查暂存区是否为空。无变化就不调用 `git commit`，避免再次因 `nothing to commit` 停住整个工作流。
+- 只提交当前阶段的明确文件；不要使用 `git add .` 把不属于本轮的改动混入。
+- 提交及代码不添加模型/助手署名、机器人标记或自动协作者 trailer。
+- 不写持久代理记忆；只维护用户明确请求的项目文档。
+- 用中文简洁沟通，结果包含实际改动、验证证据、提交、同步结果及未验证范围。
+
+本轮在仓库、工作区上级和常用 `.codex` / `.claude` 规则目录中未找到适用的 `rules/workflow.md`、`rules/INDEX.md`、`rules/commit-messages.md`，也未发现仓库内嵌套 AGENTS / CLAUDE 文件。新窗口仍须按实际目录重新检查；不要假造缺失规则的内容。
+
+## 3. 项目结构与现有能力
+
+链路：C++ 节点/主机模拟器 → Rust 边缘网关 → Go 云端 → Python 分析服务 → Flutter App。嵌入式部分尚未接真实 ESP32 采样驱动。
+
+| 目录 | 语言/格式 | 作用 |
+|---|---|---|
+| `firmware/` | C++17、CMake、Python 输出测试 | RMS、Hann 窗、radix-2 FFT、故障分类、JSON 行主机模拟器 |
+| `edge/` | Rust，标准库实现 | 模拟采样、批量转发、频谱请求、HTTP 确认、离线 JSONL 缓存 |
+| `cloud/` | Go 1.27，标准库实现 | HTTP API、样本/诊断存储、告警、持久化、熔断、并发限制和指标 |
+| `ai/` | Python 3.14，标准库实现 | z-score、频谱分析、有限并发 HTTP 服务、过载拒绝 |
+| `mobile/` | Dart / Flutter、Kotlin、XML | 巡检、设备筛选、告警确认、诊断展示及 Android 入口 |
+| `infra/` | YAML、Helm 模板 | Compose、Kubernetes、Helm 部署文件；未做实际部署验证 |
+| `tools/` | PowerShell | 本机验证脚本，存在环境限制，见下文 |
+| `docs/` | Markdown | 架构、开发环境和本交接文档 |
+
+主要接口：`POST/GET /api/v1/samples`、`POST /api/v1/samples/batch`、`GET /api/v1/alerts`、`POST /api/v1/alerts/{id}/ack`、`POST /api/v1/diagnose`、`GET /api/v1/diagnoses`、`/metrics`、`/health/live`、`/health/ready`。Python 提供 `/assess`、`/spectrum`、`/health`、`/health/live`。
+
+本轮 `git ls-files` 实测为 **98 个已跟踪文件（添加本交接文档之前）**：Go 46、Python 9、Rust 5、Dart 4、C++ 源文件 3 加头文件 1、Kotlin 1、PowerShell 1、Batch 1，其余为配置和文档。不要把构建目录、缓存或 `.git` 算入源码统计。
+
+## 4. 已完成阶段，避免重复开发
+
+以下提交均在交接前的代码历史中；完整细节可用 `git show <commit>` 查看。
+
+| 提交 | 主要内容 |
+|---|---|
+| `09a7104` | 移动端刷新后清除失效设备筛选，四种控件场景已写，Flutter 未运行 |
+| `3e65c80` | 已提交 HTTP 响应后发生普通 panic，先记录错误与堆栈再中止连接；主动 abort 保持静默 |
+| `69e7387` | Go 客户端拒绝 AI 成功响应中的非法 UTF-8，避免替换字符后误认身份 |
+| `0866d68` | 单条/批量样本及诊断入口在解码前验证 UTF-8，并保留 128 KiB 上限 |
+| `0ad867b` | Python 过载连接关闭异常时仍释放线程名额与登记 |
+| `0795b31` | z-score 去除历史大基线，避免同一波动因偏置而误判等级 |
+| `d02a791` | Rust HTTP 原因短语按字节解析，支持合法非 UTF-8 高位字节 |
+| `6fe9b59` | 超过 2 MiB 的未结束日志尾记录保留原文件并报错，不盲目截断 |
+| `e22e838` | AI 响应中单项频带比例必须在 `[0, 1]`，不能借总和容差通过 |
+| `73319b0` | C++ 频谱先平移基线再去均值，保留大偏置上的微小振动 |
+| `ef9286b` | Python 畸形 GET 请求目标返回 JSON 400 并关闭连接 |
+| `145f768` | Rust HTTP 状态原因短语拒绝非法 ASCII 控制字符，避免错误确认缓存 |
+| `061c777` | Python 频谱处理大直流偏置时保持幅值、频带比例和主频 |
+| `8a77dd8` | 普通合并远端 README 赞助说明，保留双方历史 |
+| `f930b84` | 用 `math.hypot` 避免历史偏差平方下溢、极端尖峰评分失真 |
+
+更早已有：样本必填数值校验、波形 null 点拒绝、可选样本字段显式 null 拒绝、显式零转频保留、非法查询编码和重复查询参数拒绝、目录独占锁、有限 JSONL 容量、AI 熔断、离线缓存同步写入和重放确认等。先搜索现有实现和回归，不要重复引入同类逻辑。
+
+远端 README 顶部的 ApophisCode 赞助内容由用户直接在 GitHub 修改，必须保留。曾因此产生 `fetch first`；已在用户确认后普通合并解决，不是仍未解决的阻塞。
+
+## 5. 最新移动端阶段
+
+实现位置：`mobile/lib/main.dart` 的 `_SamplesViewState.load()`。在成功刷新后的同一个 `setState` 中赋新数据，并在选中设备不存在时将 `selectedDevice` 设为 `null`。刷新失败不清除已有数据/筛选。
+
+`mobile/test/samples_view_test.dart` 使用现有 `http` 包的 `runWithClient` / `MockClient`，覆盖设备移除、空响应、设备保留、503 失败四种场景，不新增依赖或公开 API。该测试只是已编写并静态复核，尚未通过 Flutter 实际执行验证。`mobile/test/api_test.dart` 同样不能当作已经通过。
+
+如果日后用户提供 Flutter 环境，再执行 `flutter test` / 分析 / 运行验证；目前不要安装 SDK，也不要通过其他语言模拟 Dart 后宣称控件回归通过。
+
+## 6. 工具链与验证方式
+
+下列绝对路径本轮已确认存在；工具不在 PATH 不代表未安装。进程内修改 PATH 即可，不改全局配置。
+
+```powershell
+$repo = 'E:\项目开发\pulse-mesh'
+$go = 'D:\go\bin\go.exe'
+$python = 'D:\python\uv-python\cpython-3.14.7-windows-x86_64-none\python.exe'
+$cargo = 'C:\Users\ChuSi\.cargo\bin\cargo.exe'
+$mingw = 'C:\Users\ChuSi\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin'
+$env:PATH = "D:\go\bin;C:\Users\ChuSi\.cargo\bin;$mingw;$env:PATH"
+```
+
+`cmake.exe`、`ctest.exe`、`gcc.exe`、`g++.exe` 均位于上述 MinGW 目录。`C:\pulse-mesh-link` 是指向真实仓库的现有 ASCII junction，Rust/C++ 从这里构建以避开 MinGW 中文路径问题；Rust 产物位于 `C:\pulse-mesh-target`。不要重复创建或删除这些路径。
+
+现有证明命令以 `.github/workflows/ci.yml` 和 `firmware/README.md` 为准。下列是 PowerShell 适配；每一步非零退出后停止处理当前阶段，不忽略错误。
+
+### Go
+
+在 `E:\项目开发\pulse-mesh\cloud` 运行：
+
+```powershell
+Set-Location (Join-Path $repo 'cloud')
+$formatted = @(gofmt -l .)
+if ($LASTEXITCODE -ne 0) { throw 'gofmt failed' }
+if ($formatted.Count -ne 0) { $formatted; throw 'Go formatting check failed' }
+& $go vet ./...
+if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
+& $go test ./...
+if ($LASTEXITCODE -ne 0) { throw 'go test failed' }
+$env:CGO_ENABLED = '1'
+$env:CC = Join-Path $mingw 'gcc.exe'
+& $go test -race ./...
+if ($LASTEXITCODE -ne 0) { throw 'Go race tests failed' }
+& $go test ./internal/httpapi -run '^$' -fuzz '^FuzzValidateSample$' -fuzztime=10s
+if ($LASTEXITCODE -ne 0) { throw 'FuzzValidateSample failed' }
+& $go test ./internal/httpapi -run '^$' -fuzz '^FuzzDecodeJSON$' -fuzztime=10s
+if ($LASTEXITCODE -ne 0) { throw 'FuzzDecodeJSON failed' }
+& $go test ./internal/httpapi -run '^$' -fuzz '^FuzzSampleJSONRoundTrip$' -fuzztime=10s
+if ($LASTEXITCODE -ne 0) { throw 'FuzzSampleJSONRoundTrip failed' }
+```
+
+另有 `FuzzDecodeDiagnosisJSON`，按变更相关性运行。不要修改 CI 来减少检查。
+
+### Python
+
+```powershell
+Set-Location (Join-Path $repo 'ai')
+$env:PYTHONPYCACHEPREFIX = Join-Path $env:TEMP 'pulse-mesh-pycache'
+& $python -m compileall -q app tests
+if ($LASTEXITCODE -ne 0) { throw 'Python compilation failed' }
+& $python -m unittest discover -s tests -v
+if ($LASTEXITCODE -ne 0) { throw 'Python tests failed' }
+```
+
+`py` launcher 当前不可用。`tools/verify.ps1` 依赖 `py`，且其检查不等于完整 CI，不要只跑它就宣称全部通过，也不要为绕过环境问题改门禁脚本。
+
+### Rust
+
+```powershell
+Set-Location 'C:\pulse-mesh-link\edge'
+$env:CARGO_TARGET_DIR = 'C:\pulse-mesh-target'
+$env:CARGO_NET_OFFLINE = 'true'
+& $cargo fmt --all -- --check
+if ($LASTEXITCODE -ne 0) { throw 'Rust formatting failed' }
+& $cargo test
+if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed' }
+```
+
+### C++ 固件主机测试
+
+```powershell
+Set-Location 'C:\pulse-mesh-link\firmware'
+cmake -S . -B build -G 'MinGW Makefiles'
+if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
+cmake --build build --parallel
+if ($LASTEXITCODE -ne 0) { throw 'Firmware build failed' }
+ctest --test-dir build --output-on-failure
+if ($LASTEXITCODE -ne 0) { throw 'CTest failed' }
+$env:PULSE_FIRMWARE_EXE = (Resolve-Path build/pulse_firmware.exe).Path
+& $python -m unittest discover -s test -p test_output.py -v
+if ($LASTEXITCODE -ne 0) { throw 'Firmware output tests failed' }
+```
+
+### 验证记录的可信范围
+
+以下是原聊天实际执行过的历史结果，本次只写交接文档，没有重新执行这些套件；新窗口不得将它们表述为本轮重新验证通过。代码修改后须运行相关证明命令，读取输出再报告。
+
+- Go 最近在 `3e65c80` 阶段完成格式、vet、全量、race 和三组 10 秒 fuzz，均成功。
+- Python 最近在 `0ad867b` 阶段完成编译检查和 89 项 unittest，均成功。
+- Rust 最近在 `d02a791` 阶段完成格式检查及 27 项单测、3 项 JSON、12 项缓存重放、2 项波形测试，均成功。
+- C++ 最近在 `73319b0` 阶段完成 CMake 构建、CTest 1/1，以及 1 项模拟器 JSON 输出回归，均成功；这是主机测试，不是 ESP32 硬件验证。
+- Flutter/Dart、Android 构建与运行、Docker/K8s 实际部署未验证。当前 PATH 也未提供 `flutter`、`dart`、`docker`、`py`。
+- README 与架构文档中的旧测试数量、早期 MVP 计划并非当前验证依据，需按真实输出更新，不能照抄旧数字。
+
+## 7. Git 同步与自动接续
+
+远端：`github = git@github.com:FightingChu/pulse-mesh.git`；`gitee = git@gitee.com:cwyay/pulse-mesh.git`。两个远端都要正常推送，不改变现有 upstream。
+
+```powershell
+Set-Location $repo
+$env:GIT_TERMINAL_PROMPT = '0'
+$env:GIT_SSH_COMMAND = 'ssh -o BatchMode=yes -o ConnectTimeout=15'
+git status --short --branch
+if ($LASTEXITCODE -ne 0) { throw 'Git status failed; stop' }
+git log -5 --oneline
+if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
+```
+
+每阶段精确暂存文件，读取 `git diff --cached --name-only` 确认非空及范围正确，再 `git diff --cached --check`、审查差异、提交。依次推送 `github main`、`gitee main`；每个 Git 命令后立即检查退出码，不把“检查暂存为空”写成会被误判故障的空提交。
+
+推送成功后，用 `git rev-parse HEAD` 与 `git ls-remote --heads github main`、`git ls-remote --heads gitee main` 的完整哈希逐一比较，再检查工作区。输出不完整的长任务要轮询到退出；没有成功结果就不能宣称同步完成。
+
+自动化在旧聊天仍存在，但当前暂停。若要让新窗口自动接续，通过应用的 automation 工具先查看 `pulsemesh`，再更新其目标聊天和状态，去掉旧阻塞信息；不要直接改 TOML，也不要新建一个同目录并行写入的重复自动化。先确认用户确实要在新窗口恢复定时任务；旧窗口保持暂停。
+
+## 8. 接下来怎么继续
+
+1. 阅读本文件和适用仓库规则，先核对工作区、暂存区、最近提交、两端远端，避免把旧阶段再提交一次。
+2. 当前没有已承诺但未完成的业务功能。最新移动端阶段已同步，主要待办是未来有 Flutter 环境时执行控件/API 回归。
+3. 持续开发可从现有模块选下一项有证据的问题；先搜索所有调用者，复现再修，避免只凭边界猜测增加大量代码。
+4. 候选复核点：README/架构声称样本和诊断“永久幂等”，但 `ingest.Store.addMemory` 与 `diagnose.Store.addMemory` 会随展示记录淘汰删除去重索引。现有诊断回归也依赖有界留存语义。这里是已看到的文档与实现差异，尚未完成产品语义判定；不要直接改成无限索引，也不要改现有断言。先通过留存边界回归厘清实际行为，再决定文档修正或向用户提出语义变更。
+5. 其他组件的历史修复已有大量回归，优先跑与改动相关的真实套件。只写文档时不用无意义地重跑所有语言工具链。
+
+## 9. 可粘贴到新窗口的开场指令
+
+> 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。旧聊天的 pulsemesh 自动化当前暂停，先避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。
