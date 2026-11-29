@@ -27,11 +27,13 @@ spec:
           env:
             - name: PULSE_AI_URL
               value: "http://{{ .Release.Name }}-ai:8000"
+          {{- if .Values.persistence.enabled }}
             - name: PULSE_DATA_DIR
               value: /var/lib/pulse-mesh
           volumeMounts:
             - name: pulse-data
               mountPath: /var/lib/pulse-mesh
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /health/ready
@@ -45,7 +47,9 @@ spec:
             periodSeconds: 20
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+      {{- if .Values.persistence.enabled }}
       volumes:
         - name: pulse-data
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-cloud-data
+      {{- end }}

@@ -81,6 +81,7 @@ GET /api/v1/diagnoses?device=motor-01 查历史诊断。AI 地址用 PULSE_AI_UR
 - 告警使用独立的 device_id + event_id 事件索引：已生成告警或已被时间窗口抑制的事件，即使告警记录被淘汰、时间窗口过期，也不会重复告警；持久化模式重启后完整恢复这些标记。正常等级不登记告警事件标记，因此不能将该保证理解为所有历史事件都不会再触发告警。
 - 告警事件索引使用固定 32 字节 SHA-256 摘要，旧 JSONL 明文键启动时兼容转换为摘要；该索引不随最多 1000 条告警展示记录淘汰，条目数仍随已登记事件增长。无 event_id 时只使用设备、指标、等级的时间窗口去重，窗口索引会随对应告警记录淘汰。
 - 设置 PULSE_DATA_DIR 后，云端将样本、诊断、告警分别写入 samples.jsonl、diagnoses.jsonl、alerts.jsonl；启动时恢复记录、event_id 索引、告警 ack 与去重窗口；Docker Compose 和 Helm 默认挂载持久卷。
+- Helm 的 `persistence.enabled=false` 同时关闭 PVC 创建、日志目录环境变量、卷挂载和 PVC 引用，云端使用已有内存模式；默认开启时仍使用原持久卷。切换到内存模式后数据不跨重启保留。
 - JSONL 后端是单副本写入模式；Kubernetes 使用 Recreate 和一个 RWO 持久卷，不能直接扩为多副本。
 - 设置 PULSE_DATA_DIR 时，云端获取 OS 独占锁；第二个进程不能同时打开同一数据目录，进程崩溃后锁由操作系统自动释放。
 - 数据目录锁支持重复和并发 `Close`，只释放一次底层句柄；已关闭锁的再次清理不影响后续新持有者，nil 和零值锁关闭均为空操作。
