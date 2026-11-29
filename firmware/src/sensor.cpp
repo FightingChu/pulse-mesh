@@ -1,4 +1,5 @@
 #include "sensor.h"
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -24,10 +25,11 @@ class JsonWriter {
 
   bool appendDouble(double value, int precision) {
     if (!std::isfinite(value) || output_ == nullptr || length_ >= capacity_) return false;
-    const std::size_t remaining = capacity_ - length_;
-    const int length = std::snprintf(output_ + length_, remaining, "%.*f", precision, value);
-    if (length < 0 || (std::size_t)length >= remaining) return false;
-    length_ += (std::size_t)length;
+    const auto result = std::to_chars(output_ + length_, output_ + capacity_ - 1,
+                                      value, std::chars_format::fixed, precision);
+    if (result.ec != std::errc{}) return false;
+    length_ = (std::size_t)(result.ptr - output_);
+    output_[length_] = '\0';
     return true;
   }
 

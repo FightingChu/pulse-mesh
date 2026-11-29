@@ -1,10 +1,12 @@
 #include "sensor.h"
 
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <vector>
 
 static_assert(sizeof(SpectrumWorkspace) ==
@@ -145,6 +147,41 @@ int main() {
         failures++;
       }
     }
+  }
+
+  const std::string original_numeric_locale = std::setlocale(LC_NUMERIC, nullptr);
+  for (const char* numeric_locale : {"C"
+#ifdef _WIN32
+      , "German_Germany.1252", "French_France.1252"
+#endif
+  }) {
+    if (std::setlocale(LC_NUMERIC, numeric_locale) == nullptr) {
+      std::printf("FAIL numeric locale unavailable: %s\n", numeric_locale);
+      failures++;
+      continue;
+    }
+    const std::string active_locale = std::setlocale(LC_NUMERIC, nullptr);
+    if (std::strcmp(numeric_locale, "C") != 0) {
+      expect_str("locale regression uses decimal comma", std::localeconv()->decimal_point, ",");
+    }
+    const char* expected_sample = "{\"event_id\":\"event\",\"device_id\":\"motor-01\",\"metric\":\"vibration_rms\",\"value\":-4.80,\"level\":\"critical\",\"temp_c\":56.5}";
+    expect_near("locale-independent sample length",
+                (double)serialize_sample_json(json_line, sizeof(json_line), "event", "motor-01",
+                                              "vibration_rms", -4.8, "critical", 56.5),
+                (double)std::strlen(expected_sample), 0.0);
+    expect_str("locale-independent sample JSON", json_line, expected_sample);
+    const char* expected_spectrum = "{\"event_id\":\"event\",\"device_id\":\"motor-01\",\"metric\":\"spectrum\",\"dominant_hz\":120.1,\"peak_amplitude\":0.600,\"low_band\":0.000,\"mid_band\":0.100,\"high_band\":0.900,\"fault\":\"bearing_wear\"}";
+    expect_near("locale-independent spectrum length",
+                (double)serialize_spectrum_json(json_line, sizeof(json_line), "event", "motor-01",
+                                                serialized_spectrum, "bearing_wear"),
+                (double)std::strlen(expected_spectrum), 0.0);
+    expect_str("locale-independent spectrum JSON", json_line, expected_spectrum);
+    expect_str("serialization preserves numeric locale", std::setlocale(LC_NUMERIC, nullptr),
+               active_locale.c_str());
+  }
+  if (std::setlocale(LC_NUMERIC, original_numeric_locale.c_str()) == nullptr) {
+    std::printf("FAIL restoring numeric locale\n");
+    failures++;
   }
 
   const double reference_input[] = {1.0, 0.0, -1.0, 0.0, 2.0, 0.0, -2.0, 0.0};

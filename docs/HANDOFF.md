@@ -221,6 +221,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 15. 2026-11-29 接续阶段修复 Go panic 恢复沿用旧正文头的问题：真实 HTTP 回归复现未提交响应的 Content-Length 导致 JSON 500 不完整、Content-Encoding 导致 gzip 解压失败。在 `withRecovery` 中只在未提交响应的恢复分支清除这两个头；覆盖长度为 0/1/128、gzip、103 临时响应、CORS 和 500 指标。实际通过 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz，既有已提交响应中止回归继续通过；其他语言及部署未重跑。此阶段无需重复开发。
 16. 2026-11-29 接续阶段修复样本重试内容与告警不一致：已复现同一事件将 normal 改为 critical 时为未保存的新内容制造告警，以及告警补写时将 critical 改为 normal 导致漏报。样本存储复用诊断存储的位置索引模式，并在内部批量入口的同一把锁内返回实际采用的样本快照；HTTP 共用处理函数据此评估告警，现有 Add/AddBatch 调用和 HTTP/日志格式保持兼容。回归覆盖单条/批量、同批重复、重启、告警恢复、淘汰、匿名事件、返回值隔离和并发；实际通过 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz。其他语言、完整跨语言链路及部署本轮未重跑。
 
+17. 2026-11-29 接续阶段修复固件 JSON 数值受 LC_NUMERIC 影响的问题：已在 Windows 德语、法语区域设置下复现样本和频谱输出逗号小数、生成非法 JSON。共用 `JsonWriter::appendDouble` 改用 C++17 `std::to_chars`，保留固定小数位数、有限值检查及调用方容量约束，不修改进程区域设置。实际通过 CMake 构建、CTest 1/1 和模拟器 JSON 输出测试 1 项；既有大数和缓冲区边界回归继续通过。ESP32 工具链的浮点 to_chars 支持、其他语言及部署本轮未验证。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。
