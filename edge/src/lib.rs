@@ -254,6 +254,7 @@ fn read_http_success(stream: &mut impl Read) -> bool {
         match stream.read(&mut chunk[..remaining]) {
             Ok(0) => return false,
             Ok(count) => response.extend_from_slice(&chunk[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return false,
         }
     }
@@ -494,6 +495,85 @@ mod tests {
         let mut response = b"HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n".to_vec();
         response.extend_from_slice(&[b'x'; 9000]);
         assert!(read_http_success(&mut Cursor::new(response)));
+    }
+
+    #[test]
+    fn interrupted_response_reads_resume_without_losing_header_bytes() {
+        struct InterruptedOnce<'a> {
+            prefix: Cursor<&'a [u8]>,
+            suffix: Cursor<&'a [u8]>,
+            pending: bool,
+        }
+
+        impl Read for InterruptedOnce<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                if self.prefix.position() < self.prefix.get_ref().len() as u64 {
+                    return self.prefix.read(buffer);
+                }
+                if self.pending {
+                    self.pending = false;
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                self.suffix.read(buffer)
+            }
+        }
+
+        for (response, expected) in [
+            (
+                b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n".as_slice(),
+                true,
+            ),
+            (
+                b"HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 200 OK\r\nX-Detail: ready\r\n\r\n"
+                    .as_slice(),
+                true,
+            ),
+            (b"HTTP/1.1 503 Unavailable\r\n\r\n".as_slice(), false),
+            (
+                b"HTTP/1.1 200 OK\r\nBad Header: value\r\n\r\n".as_slice(),
+                false,
+            ),
+            (b"HTTP/1.1 200 OK\r\n".as_slice(), false),
+        ] {
+            for split in 0..=response.len() {
+                let mut stream = InterruptedOnce {
+                    prefix: Cursor::new(&response[..split]),
+                    suffix: Cursor::new(&response[split..]),
+                    pending: true,
+                };
+                assert_eq!(
+                    read_http_success(&mut stream),
+                    expected,
+                    "response={response:?}, interrupted after {split} bytes"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_response_read_errors_are_not_retried() {
+        struct FailedRead {
+            kind: io::ErrorKind,
+            calls: usize,
+        }
+
+        impl Read for FailedRead {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.calls += 1;
+                assert_eq!(self.calls, 1, "retried terminal read error {:?}", self.kind);
+                Err(self.kind.into())
+            }
+        }
+
+        for kind in [
+            io::ErrorKind::TimedOut,
+            io::ErrorKind::WouldBlock,
+            io::ErrorKind::ConnectionReset,
+        ] {
+            let mut stream = FailedRead { kind, calls: 0 };
+            assert!(!read_http_success(&mut stream));
+            assert_eq!(stream.calls, 1);
+        }
     }
 
     #[test]
