@@ -296,7 +296,16 @@ pub fn diagnose_body(
     if !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 || !rotation_hz.is_finite() {
         return String::new();
     }
-    let encoded: Vec<String> = values.iter().map(|v| format!("{:.4}", v)).collect();
+    let encoded: Vec<String> = values
+        .iter()
+        .map(|v| {
+            if v.abs() >= 1e16 {
+                format!("{v:e}")
+            } else {
+                format!("{v:.4}")
+            }
+        })
+        .collect();
     format!(
         "{{\"event_id\":\"{}\",\"device_id\":\"{}\",\"values\":[{}],\"sample_rate_hz\":{},\"rotation_hz\":{}}}",
         escape_json_string(event_id),

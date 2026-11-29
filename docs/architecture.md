@@ -43,6 +43,8 @@ PULSE_SAMPLE_INTERVAL_MS、PULSE_SAMPLE_RATE_HZ、PULSE_ROTATION_HZ 配置。诊
 
 Rust 波形合成先计算频率与采样率之比，再生成逐点相位，避免合法大频率配置在中间乘法中溢出成 `NaN`；普通配置仍保留基频、二次谐波和 120 Hz 轴承分量。
 
+Rust 诊断请求对绝对值至少 `1e16` 的采样点使用可还原原始浮点数的科学计数法，其余点保持四位小数，避免合法大幅值的 1024 点波形因展开定点数字而超过 API 和缓存的 128 KiB 上限。JSON 字段和数值类型不变，缓存仍保留原请求正文。
+
 - bearing_wear / misalignment -> critical
 - imbalance / looseness -> warning
 - normal -> 不告警

@@ -6,8 +6,8 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pulse_edge::{
-    append_cache, append_cache_to, flush_cache, read_cache, Sample, BATCH_PATH, DIAGNOSE_PATH,
-    SAMPLE_PATH,
+    append_cache, append_cache_to, diagnose_body, flush_cache, read_cache, waveform, Sample,
+    BATCH_PATH, DIAGNOSE_PATH, SAMPLE_PATH,
 };
 
 struct TestCache(PathBuf);
@@ -100,6 +100,18 @@ fn appending_during_replay_preserves_new_records() {
     worker.join().unwrap();
     assert_eq!(acknowledged, 2);
     assert!(!cache.path().exists());
+}
+
+#[test]
+fn large_finite_waveform_can_be_cached_without_changing_payload() {
+    let cache = TestCache::new();
+    let values = waveform(25.0, 1e200, 1024, 1000.0);
+    let body = diagnose_body("large-waveform", "motor-01", &values, 1000.0, 25.0);
+    append_cache_to(cache.path(), DIAGNOSE_PATH, &body).unwrap();
+    assert_eq!(
+        read_cache(cache.path()).unwrap(),
+        vec![format!("{DIAGNOSE_PATH}\t{body}")]
+    );
 }
 
 #[test]

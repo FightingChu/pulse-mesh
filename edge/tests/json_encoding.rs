@@ -44,6 +44,37 @@ fn diagnosis_encodes_identities_without_injecting_fields() {
 }
 
 #[test]
+fn diagnosis_large_numbers_round_trip_at_notation_boundary() {
+    let values = [
+        1e16_f64.next_down(),
+        1e16,
+        1e16_f64.next_up(),
+        -1e16_f64.next_down(),
+        -1e16,
+        -1e16_f64.next_up(),
+        f64::MAX,
+        -f64::MAX,
+    ];
+    let body = diagnose_body("notation-boundary", "motor-01", &values, 1000.0, 25.0);
+    let numbers = body
+        .split_once("\"values\":[")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    for (number, expected) in numbers.split(',').zip(values) {
+        assert_eq!(number.parse::<f64>().unwrap(), expected);
+        if expected.abs() < 1e16 {
+            assert!(number.ends_with(".0000"));
+        } else {
+            assert!(number.contains('e'));
+            assert!(number.len() <= 24);
+        }
+    }
+}
+
+#[test]
 fn json_strings_escape_every_ascii_control_character() {
     let expected = [
         r"\u0000", r"\u0001", r"\u0002", r"\u0003", r"\u0004", r"\u0005", r"\u0006", r"\u0007",

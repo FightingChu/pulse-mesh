@@ -55,3 +55,54 @@ fn ordinary_waveform_keeps_existing_signal_components() {
         }
     }
 }
+
+#[test]
+fn accepted_large_amplitudes_fit_diagnosis_request_limit() {
+    for amplitude in ["1e100", "1e200", "1e308", "1.7976931348623157e308"] {
+        let config = EdgeConfig::from_lookup(|key| match key {
+            "PULSE_BEARING_AMPLITUDE" => Some(amplitude.to_string()),
+            "PULSE_EDGE_DEVICE_ID" => Some("m".repeat(64)),
+            _ => None,
+        })
+        .unwrap();
+        let values = waveform(
+            config.rotation_hz,
+            config.bearing_amplitude,
+            1024,
+            config.sample_rate_hz,
+        );
+        assert!(values.iter().all(|value| value.is_finite()));
+        let body = diagnose_body(
+            &"e".repeat(128),
+            &config.device_id,
+            &values,
+            config.sample_rate_hz,
+            config.rotation_hz,
+        );
+        assert!(
+            body.len() <= 128 * 1024,
+            "amplitude={amplitude}: {} bytes exceed the API and cache limit",
+            body.len()
+        );
+        let numbers = body
+            .split_once("\"values\":[")
+            .unwrap()
+            .1
+            .split_once(']')
+            .unwrap()
+            .0;
+        let decoded: Vec<f64> = numbers
+            .split(',')
+            .map(|number| number.parse().unwrap())
+            .collect();
+        assert_eq!(decoded.len(), values.len());
+        for (index, (actual, original)) in decoded.iter().zip(&values).enumerate() {
+            assert!(actual.is_finite());
+            if original.abs() >= 1e16 {
+                assert_eq!(actual, original, "amplitude={amplitude}, sample={index}");
+            } else {
+                assert!((actual - original).abs() <= 0.00005, "sample={index}");
+            }
+        }
+    }
+}
