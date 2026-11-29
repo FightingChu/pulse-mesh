@@ -230,6 +230,10 @@ func validateResult(req Request, result Result) error {
 	if result.DominantHz < 0 || result.PeakAmplitude < 0 || result.LowBand < 0 || result.MidBand < 0 || result.HighBand < 0 {
 		return fmt.Errorf("negative spectrum feature")
 	}
+	// AI reports frequency to two decimal places, including the Nyquist bin.
+	if req.SampleRateHz > 0 && result.DominantHz > req.SampleRateHz/2+0.005 {
+		return fmt.Errorf("dominant_hz exceeds the sampling Nyquist limit")
+	}
 	if result.LowBand > 1 || result.MidBand > 1 || result.HighBand > 1 {
 		return fmt.Errorf("band energy ratios must be between 0 and 1")
 	}

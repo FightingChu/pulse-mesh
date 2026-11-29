@@ -123,6 +123,51 @@ func TestDiagnosisRejectsOutOfRangeAIBandsBeforeSideEffects(t *testing.T) {
 	}
 }
 
+func TestDiagnosisRejectsImpossibleAIFrequencyBeforeSideEffects(t *testing.T) {
+	for _, rate := range []float64{0, 240.011, 1000, 1e308} {
+		t.Run(fmt.Sprintf("rate=%g", rate), func(t *testing.T) {
+			var calls atomic.Int32
+			ai := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				calls.Add(1)
+				var input diagnose.Request
+				if err := json.NewDecoder(request.Body).Decode(&input); err != nil {
+					t.Error(err)
+					return
+				}
+				writeJSON(writer, diagnose.Result{
+					DeviceID: input.DeviceID, EventID: input.EventID, DominantHz: input.SampleRateHz,
+					PeakAmplitude: 0.6, HighBand: 1, Fault: "bearing_wear",
+				})
+			}))
+			defer ai.Close()
+			store := diagnose.NewStore(10)
+			engine := alerts.New(time.Minute)
+			client := diagnose.NewClientWithBreaker(ai.URL, time.Second, 1, time.Minute)
+			handler := httpapi.New(ingest.NewStore(), engine, client, store)
+			body, err := json.Marshal(diagnose.Request{
+				DeviceID: "motor-01", EventID: "impossible-frequency", SampleRateHz: rate, Values: make([]float64, 1024),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable} {
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/diagnose", bytes.NewReader(body)))
+				if response.Code != status {
+					t.Errorf("impossible frequency: status=%d body=%s, want %d", response.Code, response.Body.String(), status)
+				}
+				var result map[string]string
+				if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result["error"] == "" {
+					t.Errorf("missing upstream JSON error: %s (%v)", response.Body.String(), err)
+				}
+			}
+			if calls.Load() != 1 || store.Count() != 0 || len(engine.List("", true)) != 0 {
+				t.Errorf("impossible frequency caused side effects: AI=%d diagnoses=%d alerts=%d", calls.Load(), store.Count(), len(engine.List("", true)))
+			}
+		})
+	}
+}
+
 func TestDiagnosisRejectsInvalidAIUTF8BeforeSideEffects(t *testing.T) {
 	for _, field := range []string{"device_id", "event_id", "unused"} {
 		for _, invalid := range []string{"\xff", "\xe7", "\xc0\xaf", "\xed\xa0\x80"} {

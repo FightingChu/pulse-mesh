@@ -205,6 +205,44 @@ func TestDiagnosePreservesRoundedBandTotalTolerance(t *testing.T) {
 	}
 }
 
+func TestDiagnoseBoundsDominantFrequencyBySamplingRate(t *testing.T) {
+	for _, scenario := range []struct {
+		name        string
+		rate, peak  float64
+		wantFailure bool
+	}{
+		{"zero spectrum", 1000, 0, false},
+		{"Nyquist", 1000, 500, false},
+		{"rounded down", 240.009, 120, false},
+		{"rounded up", 240.011, 120.01, false},
+		{"rounding midpoint", 240.03, 120.02, false},
+		{"large finite rate", 1e308, 5e307, false},
+		{"one reporting step beyond Nyquist", 1000, 500.01, true},
+		{"beyond rounded Nyquist", 240.011, 120.02, true},
+		{"impossible frequency", 1000, 1000, true},
+		{"extreme impossible frequency", 1e308, 1e308, true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				_ = json.NewEncoder(writer).Encode(diagnose.Result{
+					DeviceID: "motor-01", Fault: "normal", DominantHz: scenario.peak,
+				})
+			}))
+			defer server.Close()
+			result, err := diagnose.NewClient(server.URL).Diagnose(context.Background(), diagnose.Request{
+				DeviceID: "motor-01", Values: []float64{1, -1}, SampleRateHz: scenario.rate,
+			})
+			if scenario.wantFailure {
+				if err == nil || !strings.Contains(err.Error(), "Nyquist") {
+					t.Fatalf("impossible frequency result=%+v err=%v", result, err)
+				}
+			} else if err != nil || result.DominantHz != scenario.peak {
+				t.Fatalf("valid reported frequency result=%+v err=%v", result, err)
+			}
+		})
+	}
+}
+
 func TestDiagnoseAllowsResponseAtSizeLimit(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := `{"device_id":"motor-01","event_id":"event-1","fault":"normal","dominant_hz":0,"peak_amplitude":0,"low_band":0,"mid_band":0,"high_band":0,"padding":""}`
