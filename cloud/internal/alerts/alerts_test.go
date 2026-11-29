@@ -455,6 +455,57 @@ func TestSeenIndexIsBoundedByAlertRetention(t *testing.T) {
 	}
 }
 
+func TestEventDeduplicationSurvivesRetentionEviction(t *testing.T) {
+	for _, mode := range []string{"memory", "journal", "reopened"} {
+		t.Run(mode, func(t *testing.T) {
+			path := ""
+			if mode != "memory" {
+				path = filepath.Join(t.TempDir(), "alerts.jsonl")
+			}
+			engine, err := alerts.OpenStore(path, time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = engine.Close() })
+			samples := make([]ingest.Sample, 1001)
+			for index := range samples {
+				samples[index] = sampleForDevice(fmt.Sprintf("motor-%04d", index), "critical")
+				samples[index].EventID = "same-event"
+			}
+			if created, err := engine.EvaluateBatchWithError(samples); err != nil || len(created) != len(samples) {
+				t.Fatalf("seed alerts: created=%d, err=%v", len(created), err)
+			}
+			if mode == "reopened" {
+				if err := engine.Close(); err != nil {
+					t.Fatal(err)
+				}
+				restored, err := alerts.OpenStore(path, time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				engine = restored
+			}
+			if got := len(engine.List("", true)); got != 1000 {
+				t.Fatalf("retained alerts = %d, want 1000", got)
+			}
+			if got := engine.List(samples[0].DeviceID, true); len(got) != 0 {
+				t.Fatalf("oldest alert was not evicted: %+v", got)
+			}
+			if created, err := engine.EvaluateWithError(samples[0]); created != nil || err != nil {
+				t.Fatalf("evicted alert event retry = %+v, %v", created, err)
+			}
+			if created, err := engine.EvaluateFaultEventWithError(samples[0].DeviceID, samples[0].EventID, "bearing_wear"); created != nil || err != nil {
+				t.Fatalf("evicted fault event retry = %+v, %v", created, err)
+			}
+			fresh := samples[0]
+			fresh.EventID = "new-event"
+			if created, err := engine.EvaluateWithError(fresh); created == nil || err != nil {
+				t.Fatalf("new event after window-index eviction = %+v, %v", created, err)
+			}
+		})
+	}
+}
+
 func TestEventIDDeduplicatesAlertBeyondTimeWindow(t *testing.T) {
 	engine := alerts.New(time.Nanosecond)
 	event := sampleForDevice("motor-01", "critical")

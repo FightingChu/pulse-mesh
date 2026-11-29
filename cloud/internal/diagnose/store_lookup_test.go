@@ -25,6 +25,65 @@ func TestGetAfterRetentionEviction(t *testing.T) {
 	}
 }
 
+func TestEventDeduplicationIsBoundedByRetention(t *testing.T) {
+	for _, mode := range []string{"memory", "journal", "reopened"} {
+		t.Run(mode, func(t *testing.T) {
+			path := ""
+			if mode != "memory" {
+				path = filepath.Join(t.TempDir(), "diagnoses.jsonl")
+			}
+			store, err := diagnose.OpenStore(path, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			results := []diagnose.Result{
+				{DeviceID: "motor-01", EventID: "event-0", PeakAmplitude: 1},
+				{DeviceID: "motor-01", EventID: "event-1", PeakAmplitude: 2},
+				{DeviceID: "pump-02", EventID: "event-2", PeakAmplitude: 3},
+			}
+			for _, result := range results {
+				if added, err := store.Add(result); !added || err != nil {
+					t.Fatalf("seed %q = %v, %v", result.EventID, added, err)
+				}
+			}
+			if mode == "reopened" {
+				if err := store.Close(); err != nil {
+					t.Fatal(err)
+				}
+				restored, err := diagnose.OpenStore(path, 2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				store = restored
+			}
+			if _, found := store.Get(results[0].DeviceID, results[0].EventID); found {
+				t.Fatal("evicted event was restored into lookup index")
+			}
+			if added, err := store.Add(results[1]); added || err != nil {
+				t.Fatalf("oldest retained event retry = %v, %v", added, err)
+			}
+			recomputed := results[0]
+			recomputed.PeakAmplitude = 4
+			if added, err := store.Add(recomputed); !added || err != nil {
+				t.Fatalf("evicted event retry = %v, %v", added, err)
+			}
+			if got, found := store.Get(recomputed.DeviceID, recomputed.EventID); !found || got.PeakAmplitude != recomputed.PeakAmplitude {
+				t.Fatalf("recomputed result = %+v, %v", got, found)
+			}
+			if added, err := store.Add(results[0]); added || err != nil {
+				t.Fatalf("reinserted event retry = %v, %v", added, err)
+			}
+			if _, found := store.Get(results[1].DeviceID, results[1].EventID); found {
+				t.Fatal("newly evicted event still found")
+			}
+			if got := store.Count(); got != 2 {
+				t.Fatalf("diagnosis count after retries = %d, want 2", got)
+			}
+		})
+	}
+}
+
 func BenchmarkStoreGetMissing(b *testing.B) {
 	for _, size := range []int{1, 1000} {
 		b.Run(strconv.Itoa(size), func(b *testing.B) {

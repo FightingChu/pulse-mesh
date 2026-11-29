@@ -176,6 +176,66 @@ func TestAddBatchDeduplicatesInsideBatchAndAcrossRestarts(t *testing.T) {
 	}
 }
 
+func TestEventDeduplicationIsBoundedByRetention(t *testing.T) {
+	for _, mode := range []string{"memory", "journal", "reopened"} {
+		t.Run(mode, func(t *testing.T) {
+			path := ""
+			if mode != "memory" {
+				path = filepath.Join(t.TempDir(), "samples.jsonl")
+			}
+			store, err := ingest.OpenStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			samples := make([]ingest.Sample, 10001)
+			for index := range samples {
+				samples[index] = ingest.Sample{DeviceID: "motor-01", EventID: fmt.Sprintf("event-%d", index), Metric: "v", Value: float64(index)}
+			}
+			if added, err := store.AddBatch(samples); err != nil || len(added) != len(samples) {
+				t.Fatalf("seed samples: added=%d, err=%v", len(added), err)
+			} else {
+				for index, stored := range added {
+					if !stored {
+						t.Fatalf("seed sample %d was not stored", index)
+					}
+				}
+			}
+			if mode == "reopened" {
+				if err := store.Close(); err != nil {
+					t.Fatal(err)
+				}
+				restored, err := ingest.OpenStore(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				store = restored
+			}
+			if got := store.Count(); got != 10000 {
+				t.Fatalf("retained samples = %d, want 10000", got)
+			}
+			if added, err := store.Add(samples[1]); added || err != nil {
+				t.Fatalf("oldest retained event retry = %v, %v", added, err)
+			}
+			if added, err := store.Add(samples[0]); !added || err != nil {
+				t.Fatalf("evicted event retry = %v, %v", added, err)
+			}
+			if got := store.List("motor-01", 1); len(got) != 1 || got[0].EventID != samples[0].EventID {
+				t.Fatalf("reinserted event missing from latest samples: %+v", got)
+			}
+			if added, err := store.Add(samples[0]); added || err != nil {
+				t.Fatalf("reinserted event retry = %v, %v", added, err)
+			}
+			if added, err := store.Add(samples[1]); !added || err != nil {
+				t.Fatalf("newly evicted event retry = %v, %v", added, err)
+			}
+			if got := store.Count(); got != 10000 {
+				t.Fatalf("sample count after retries = %d, want 10000", got)
+			}
+		})
+	}
+}
+
 func TestClosedStoreRejectsWritesAndReadinessButKeepsSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "samples.jsonl")
 	store, err := ingest.OpenStore(path)

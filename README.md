@@ -22,7 +22,7 @@ This project is sponsored by the [ApophisCode](https://www.apophiscode.com) Seed
 - `cloud/internal/alerts` 告警引擎，5 分钟去重 + 确认接口
 - `GET /metrics` Prometheus 计数器，请求日志 + CORS + 优雅关闭
 - API 限制 128 KiB 请求体；网关 outbox 有容量上限、同步写盘和 2xx 确认重放
-- 网关事件带 `event_id`，云端对样本、诊断和关联告警永久幂等
+- 网关事件带 `event_id`；云端样本和诊断在记录留存范围内去重，告警事件索引独立保留；持久化重启后恢复相同去重范围，详见 `docs/architecture.md`
 - 网关按批发送遥测（`POST /api/v1/samples/batch`），减少连接与落盘同步次数
 - 样本和诊断列表支持有界 `limit=1..100` 查询
 - 云端每批样本一次 JSONL append/fsync，整批落盘成功后才确认
