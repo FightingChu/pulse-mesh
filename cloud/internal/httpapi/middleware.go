@@ -15,6 +15,7 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status  int
 	started bool
+	counted bool
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
@@ -86,6 +87,9 @@ func (m *Metrics) observe(method, path string, status int) {
 func (m *Metrics) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.observe(r.Method, r.URL.Path, http.StatusOK)
+		if rec, ok := w.(*statusRecorder); ok {
+			rec.counted = true
+		}
 		m.mu.Lock()
 		keys := make([]string, 0, len(m.counts))
 		snapshot := make(map[string]int, len(m.counts))
@@ -131,7 +135,7 @@ func withLogging(metrics *Metrics, next http.Handler) http.Handler {
 			if rec.status == 0 && recovered == nil {
 				rec.status = http.StatusOK
 			}
-			if normalizePath(r.URL.Path) != "/metrics" || r.Method == http.MethodOptions {
+			if !rec.counted {
 				metrics.observe(r.Method, r.URL.Path, rec.status)
 			}
 			log.Printf("%q %q %d %s", r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Microsecond))

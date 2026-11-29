@@ -118,6 +118,7 @@ GET /api/v1/diagnoses?device=motor-01 查历史诊断。AI 地址用 PULSE_AI_UR
 - `/health/live` 只报告进程存活；`/health/ready` 检查样本、诊断、告警存储可用性。Kubernetes 分别用作 liveness 和 readiness probe。
 - 样本、诊断、告警存储的 `Close` 可重复调用；关闭后所有写入入口（含空批次、重复事件和告警确认）返回 `journal.ErrClosed`，API 映射为 503，readiness 返回 `not_ready`。列表和计数保留已有内存快照；诊断 `Get` 关闭后不再命中，诊断请求在调用 AI 前检查存储可用性。
 - `/metrics` 响应在快照前计入本次 scrape；外层请求日志不重复增加该计数。
+- 请求是否已计数由本次响应记录器标记；若 `/metrics` 在进入指标输出前返回错误或触发 panic，外层仍按实际状态补记，不再仅凭路径跳过失败请求。
 
 # 判据
 

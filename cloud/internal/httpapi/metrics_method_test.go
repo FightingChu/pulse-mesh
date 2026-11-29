@@ -44,3 +44,46 @@ func TestMetricsPreservesStandardMethodLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsCountsFailuresBeforeScrape(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		status int
+		serve  http.HandlerFunc
+	}{
+		{"unavailable", http.StatusServiceUnavailable, func(writer http.ResponseWriter, request *http.Request) {
+			writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "metrics unavailable"})
+		}},
+		{"panic", http.StatusInternalServerError, func(http.ResponseWriter, *http.Request) {
+			panic("store statistics failed")
+		}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			metrics := NewMetrics()
+			failed := withLogging(metrics, withRecovery(scenario.serve))
+			for attempt := 0; attempt < 2; attempt++ {
+				response := httptest.NewRecorder()
+				failed.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+				if response.Code != scenario.status {
+					t.Fatalf("status=%d, want %d", response.Code, scenario.status)
+				}
+			}
+			scrape := withLogging(metrics, metrics.Handler())
+			for attempt := 1; attempt <= 2; attempt++ {
+				response := httptest.NewRecorder()
+				scrape.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+				for _, want := range []string{
+					fmt.Sprintf("pulse_http_requests_total{method=\"GET\",path=\"/metrics\",status=\"%d\"} 2\n", scenario.status),
+					fmt.Sprintf("pulse_http_requests_total{method=\"GET\",path=\"/metrics\",status=\"200\"} %d\n", attempt),
+				} {
+					if !strings.Contains(response.Body.String(), want) {
+						t.Errorf("missing request counter %q in %s", want, response.Body.String())
+					}
+				}
+				if metrics.counts["GET|/metrics|200"] != attempt {
+					t.Errorf("successful scrape was counted twice: %v", metrics.counts)
+				}
+			}
+		})
+	}
+}
