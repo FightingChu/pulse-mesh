@@ -159,6 +159,24 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(request("/api/v1/alerts/%s/ack" % alert_id, b"")[0], 200)
         saved = snapshot()
         self.assertTrue(next(item for item in saved["alerts"] if item["id"] == alert_id)["acked"])
+        journals = {
+            path: path.read_bytes()
+            for path in (workspace / "data").glob("*.jsonl")
+        }
+        self.assertEqual({path.name for path in journals}, {"samples.jsonl", "diagnoses.jsonl", "alerts.jsonl"})
+        contender_config = config.copy()
+        contender_config["PULSE_ADDR"] = "127.0.0.1:0"
+        contender = subprocess.run(
+            [cloud_exe], cwd=workspace, env=contender_config, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=10, creationflags=creation_flags,
+        )
+        self.assertNotEqual(contender.returncode, 0, contender.stdout + contender.stderr)
+        self.assertIn("lock data directory: data directory is already locked", contender.stderr)
+        self.assertIsNone(cloud.poll(), "competing process stopped the original cloud")
+        self.assertEqual(request("/health/ready"), (200, {"status": "ready"}))
+        self.assertEqual(snapshot(), saved)
+        for path, content in journals.items():
+            self.assertEqual(path.read_bytes(), content, "competing process changed " + path.name)
         stop_cloud(cloud)
         start_cloud("cloud-restored.log")
         self.assertEqual(snapshot(), saved)
