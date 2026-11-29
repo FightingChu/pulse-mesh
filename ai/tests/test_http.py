@@ -697,6 +697,22 @@ class HTTPTest(unittest.TestCase):
         self.assertEqual(payload["fault"], "bearing_wear")
         self.assertAlmostEqual(payload["dominant_hz"], 120.0, delta=2.0)
 
+    def test_post_spectrum_does_not_overweight_nyquist_energy(self):
+        values = [math.sin(2 * math.pi * 32 * i / 1024) + 0.36 * (-1)**i for i in range(1024)]
+        request = urllib.request.Request(
+            self.base + "/spectrum",
+            data=json.dumps({"device_id": "motor-01", "values": values,
+                             "sample_rate_hz": 1024, "rotation_hz": 0}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            payload = json.load(response)
+        self.assertEqual(payload["dominant_hz"], 32.0)
+        self.assertEqual(payload["peak_amplitude"], 1.0)
+        self.assertAlmostEqual(payload["mid_band"], 1 / (1 + 2 * 0.36**2), delta=0.0001)
+        self.assertEqual(payload["fault"], "normal")
+
     def test_post_spectrum_rejects_bad_length(self):
         body = json.dumps({"values": [1.0, 2.0, 3.0]}).encode()
         req = urllib.request.Request(

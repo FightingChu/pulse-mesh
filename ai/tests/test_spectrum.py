@@ -24,6 +24,40 @@ class SpectrumTest(unittest.TestCase):
                     self.assertEqual(result["dominant_hz"], RATE / len(cycle))
                     self.assertEqual(result["peak_amplitude"], 3.0)
 
+    def test_band_energy_matches_full_dft_with_nyquist_component(self):
+        for size in (32, 64):
+            for amplitude in (0.0, 0.36, 0.6):
+                values = [math.sin(2 * math.pi * 4 * i / size) + amplitude * (-1)**i for i in range(size)]
+                mean = math.fsum(values) / size
+                windowed = [(value - mean) * (0.5 - 0.5 * math.cos(2 * math.pi * i / (size - 1)))
+                            for i, value in enumerate(values)]
+                powers = [0.0] * size
+                for k in range(1, size):
+                    real = math.fsum(value * math.cos(2 * math.pi * k * i / size) for i, value in enumerate(windowed))
+                    imaginary = math.fsum(value * math.sin(2 * math.pi * k * i / size) for i, value in enumerate(windowed))
+                    powers[k] = real**2 + imaginary**2
+                total = math.fsum(powers)
+                peak = max(range(1, size // 2 + 1), key=lambda k: powers[k])
+                expected_amplitude = math.sqrt(powers[peak]) * (2 if peak == size // 2 else 4) / (size - 1)
+                for rate in (512.0, 2048.0):
+                    with self.subTest(size=size, amplitude=amplitude, rate=rate):
+                        expected = {"low_band": 0.0, "mid_band": 0.0, "high_band": 0.0}
+                        for k in range(1, size):
+                            hz = min(k, size - k) * rate / size
+                            if hz < 10:
+                                expected["low_band"] += powers[k] / total
+                            elif hz < 100:
+                                expected["mid_band"] += powers[k] / total
+                            elif hz <= 500:
+                                expected["high_band"] += powers[k] / total
+                        actual = spectrum.diagnose(values, rate, 0)
+                        for band, ratio in expected.items():
+                            self.assertAlmostEqual(actual[band], ratio, delta=0.00005)
+                        self.assertEqual(actual["dominant_hz"], round(peak * rate / size, 2))
+                        self.assertAlmostEqual(actual["peak_amplitude"], expected_amplitude, delta=0.00005)
+                        expected_fault = "bearing_wear" if expected["high_band"] > 0.25 else "normal"
+                        self.assertEqual(actual["fault"], expected_fault)
+
     def test_representable_dc_offsets_preserve_spectrum(self):
         for size in (64, 1024):
             for cycle in ((2.0, -2.0), (2.0, 0.0, -2.0, 0.0), (2.0, 0.0, 0.0, 0.0)):

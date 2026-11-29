@@ -328,6 +328,61 @@ int main() {
   expect_str("imbalance", classify_fault(s, 25.0), "imbalance");
 
   SpectrumWorkspace workspace{};
+  for (std::size_t size : {32, 64}) {
+    for (double amplitude : {0.0, 0.36, 0.6}) {
+      std::vector<double> samples(size);
+      double mean = 0.0;
+      for (std::size_t i = 0; i < size; i++) {
+        samples[i] = std::sin(2.0 * kPiTest * 4.0 * (double)i / (double)size) +
+                     amplitude * (i % 2 == 0 ? 1.0 : -1.0);
+        mean += samples[i] / (double)size;
+      }
+      std::vector<double> windowed(size), powers(size, 0.0);
+      for (std::size_t i = 0; i < size; i++) {
+        windowed[i] = (samples[i] - mean) *
+                      (0.5 - 0.5 * std::cos(2.0 * kPiTest * (double)i / (double)(size - 1)));
+      }
+      double total = 0.0;
+      std::size_t peak = 1;
+      for (std::size_t k = 1; k < size; k++) {
+        double real = 0.0, imaginary = 0.0;
+        for (std::size_t i = 0; i < size; i++) {
+          const double phase = 2.0 * kPiTest * (double)(k * i) / (double)size;
+          real += windowed[i] * std::cos(phase);
+          imaginary += windowed[i] * std::sin(phase);
+        }
+        powers[k] = real * real + imaginary * imaginary;
+        total += powers[k];
+        if (k <= size / 2 && powers[k] > powers[peak]) peak = k;
+      }
+      const double expected_amplitude = std::sqrt(powers[peak]) *
+                                        (peak == size / 2 ? 2.0 : 4.0) / (double)(size - 1);
+      for (double rate : {512.0, 2048.0}) {
+        double low = 0.0, mid = 0.0, high = 0.0;
+        for (std::size_t k = 1; k < size; k++) {
+          const std::size_t folded = k <= size / 2 ? k : size - k;
+          const double hz = (double)folded * rate / (double)size;
+          if (hz < 10.0) low += powers[k] / total;
+          else if (hz < 100.0) mid += powers[k] / total;
+          else if (hz <= 500.0) high += powers[k] / total;
+        }
+        for (bool reuse_workspace : {false, true}) {
+          const Spectrum actual = reuse_workspace
+              ? analyze_spectrum(samples.data(), size, rate, workspace)
+              : analyze_spectrum(samples.data(), size, rate);
+          expect_near("two-sided DFT low band", actual.low_band, low, 1e-5);
+          expect_near("two-sided DFT mid band", actual.mid_band, mid, 1e-5);
+          expect_near("two-sided DFT high band", actual.high_band, high, 1e-5);
+          expect_near("energy weighting preserves peak bin", actual.dominant_hz,
+                      (double)peak * rate / (double)size, 1e-6);
+          expect_near("energy weighting preserves peak amplitude", actual.peak_amplitude,
+                      expected_amplitude, 1e-5);
+          expect_str("two-sided DFT verdict", classify_fault(actual, 0.0),
+                     high > 0.25 ? "bearing_wear" : "normal");
+        }
+      }
+    }
+  }
   for (std::size_t size : {8, 64, 1024}) {
     for (std::size_t period : {2, 4}) {
       std::vector<double> samples(size);

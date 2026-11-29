@@ -78,7 +78,7 @@ def _spectrum_features(values, sample_rate_hz):
     peak_bin = 1
     for k in range(1, half + 1):
         power[k] = abs(spectrum[k]) ** 2
-        total += power[k]
+        total += power[k] * (1 if k == half else 2)
         if power[k] > power[peak_bin]:
             peak_bin = k
     if not math.isfinite(total):
@@ -96,12 +96,13 @@ def _spectrum_features(values, sample_rate_hz):
     bands = {"low_band": 0.0, "mid_band": 0.0, "high_band": 0.0}
     for k in range(1, half + 1):
         hz = k * bin_hz
+        energy = power[k] * (1 if k == half else 2)
         if hz < 10.0:
-            bands["low_band"] += power[k]
+            bands["low_band"] += energy
         elif hz < 100.0:
-            bands["mid_band"] += power[k]
+            bands["mid_band"] += energy
         elif hz <= 500.0:
-            bands["high_band"] += power[k]
+            bands["high_band"] += energy
 
     peak_amplitude = abs(spectrum[peak_bin]) * (2.0 if peak_bin == half else 4.0) / (n - 1) * scale
     if not math.isfinite(peak_amplitude):

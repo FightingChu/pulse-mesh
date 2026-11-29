@@ -240,7 +240,7 @@ Spectrum analyze_spectrum(const double* samples, std::size_t n, double sample_ra
     const double real = (double)workspace.real[k];
     const double imaginary = (double)workspace.imaginary[k];
     const double power = real * real + imaginary * imaginary;
-    total += power;
+    total += power * (k == half ? 1.0 : 2.0);
     if (power > peak_power) {
       peak_power = power;
       peak_bin = k;
@@ -260,7 +260,7 @@ Spectrum analyze_spectrum(const double* samples, std::size_t n, double sample_ra
     const double hz = (double)k * bin_hz;
     const double real = (double)workspace.real[k];
     const double imaginary = (double)workspace.imaginary[k];
-    const double power = real * real + imaginary * imaginary;
+    const double power = (real * real + imaginary * imaginary) * (k == half ? 1.0 : 2.0);
     if (hz < 10.0) {
       low += power;
     } else if (hz < 100.0) {
