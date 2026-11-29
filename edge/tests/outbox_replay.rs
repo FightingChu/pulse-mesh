@@ -408,6 +408,14 @@ fn oversized_cache_is_not_loaded_replayed_or_modified() {
 }
 
 #[test]
+fn empty_cache_read_preserves_existing_file() {
+    let cache = TestCache::new();
+    fs::write(cache.path(), b"").unwrap();
+    assert!(read_cache(cache.path()).unwrap().is_empty());
+    assert_eq!(fs::read(cache.path()).unwrap(), b"");
+}
+
+#[test]
 fn cache_at_capacity_can_still_be_read() {
     let cache = TestCache::new();
     let limit = 64 * 1024 * 1024;

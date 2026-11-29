@@ -405,10 +405,11 @@ pub fn read_cache(path: &Path) -> io::Result<Vec<String>> {
     let _guard = OUTBOX_LOCK
         .lock()
         .map_err(|_| io::Error::other("offline cache lock poisoned"))?;
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = read_cache_snapshot(path)?;
+    let content = match read_cache_snapshot(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
     Ok(content.lines().map(String::from).collect())
 }
 
@@ -883,6 +884,15 @@ mod tests {
     fn take_missing_cache_is_empty() {
         let path = temp_path("missing");
         assert!(read_cache(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn invalid_cache_path_is_not_reported_as_empty() {
+        let path = Path::new("cache\0.jsonl");
+        let expected = fs::File::open(path).unwrap_err().kind();
+        assert_ne!(expected, io::ErrorKind::NotFound);
+        let error = read_cache(path).expect_err("invalid path was reported as an empty cache");
+        assert_eq!(error.kind(), expected);
     }
 
     #[test]
