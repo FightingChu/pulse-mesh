@@ -23,11 +23,12 @@ class JsonWriter {
   }
 
   bool appendDouble(double value, int precision) {
-    if (!std::isfinite(value)) return false;
-    char number[48];
-    const int length = std::snprintf(number, sizeof(number), "%.*f", precision, value);
-    if (length < 0 || (std::size_t)length >= sizeof(number)) return false;
-    return append(number);
+    if (!std::isfinite(value) || output_ == nullptr || length_ >= capacity_) return false;
+    const std::size_t remaining = capacity_ - length_;
+    const int length = std::snprintf(output_ + length_, remaining, "%.*f", precision, value);
+    if (length < 0 || (std::size_t)length >= remaining) return false;
+    length_ += (std::size_t)length;
+    return true;
   }
 
   bool appendString(const char* value) {

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -92,6 +93,59 @@ int main() {
   expect_near("spectrum JSON length", (double)spectrum_json_size, (double)std::strlen(json_line), 0.0);
   expect_str("spectrum JSON fields", json_line,
              "{\"event_id\":\"event-spectrum\",\"device_id\":\"motor-01\",\"metric\":\"spectrum\",\"dominant_hz\":120.1,\"peak_amplitude\":0.600,\"low_band\":0.000,\"mid_band\":0.100,\"high_band\":0.900,\"fault\":\"bearing_wear\"}");
+
+  for (double value : {1e48, -1e48, std::numeric_limits<double>::max(),
+                       -std::numeric_limits<double>::max()}) {
+    for (bool spectrum_record : {false, true}) {
+      auto serialize = [value, spectrum_record](char* output, std::size_t capacity) {
+        if (spectrum_record) {
+          return serialize_spectrum_json(output, capacity, "event", "motor-01",
+                                         Spectrum{120.0, value, 0.0, 0.1, 0.9}, "bearing_wear");
+        }
+        return serialize_sample_json(output, capacity, "event", "motor-01", "vibration_rms",
+                                     value, "critical", value);
+      };
+      char large_json[1024];
+      const std::size_t length = serialize(large_json, sizeof(large_json));
+      if (length == 0 || length != std::strlen(large_json)) {
+        std::printf("FAIL large finite JSON: spectrum=%d value=%g length=%zu\n",
+                    spectrum_record, value, length);
+        failures++;
+        continue;
+      }
+      for (const char* field : (spectrum_record
+                                   ? std::vector<const char*>{"\"peak_amplitude\":"}
+                                   : std::vector<const char*>{"\"value\":", "\"temp_c\":"})) {
+        const char* number = std::strstr(large_json, field);
+        char* end = nullptr;
+        const double decoded = number == nullptr ? NAN : std::strtod(number + std::strlen(field), &end);
+        expect_near("large JSON number round trip", decoded, value, 0.0);
+        if (end == nullptr || (*end != ',' && *end != '}')) {
+          std::printf("FAIL large JSON number delimiter\n");
+          failures++;
+        }
+        if (number != nullptr) {
+          const std::size_t capacity = (std::size_t)(number - large_json) + std::strlen(field) + 8;
+          std::vector<char> truncated(capacity + 1, '#');
+          expect_near("large JSON truncated number", (double)serialize(truncated.data(), capacity), 0.0, 0.0);
+          if (truncated[0] != '\0' || truncated[capacity] != '#') {
+            std::printf("FAIL truncated JSON number was not cleared or overran capacity\n");
+            failures++;
+          }
+        }
+      }
+      std::vector<char> exact(length + 1, '#');
+      expect_near("large JSON exact buffer", (double)serialize(exact.data(), exact.size()),
+                  (double)length, 0.0);
+      expect_str("large JSON exact content", exact.data(), large_json);
+      std::vector<char> short_buffer(length + 1, '#');
+      expect_near("large JSON short buffer", (double)serialize(short_buffer.data(), length), 0.0, 0.0);
+      if (short_buffer[0] != '\0' || short_buffer[length] != '#') {
+        std::printf("FAIL short JSON buffer was not cleared or overran capacity\n");
+        failures++;
+      }
+    }
+  }
 
   const double reference_input[] = {1.0, 0.0, -1.0, 0.0, 2.0, 0.0, -2.0, 0.0};
   float fft_real[8];
