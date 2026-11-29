@@ -219,6 +219,26 @@ fn read_http_success(stream: &mut impl Read) -> bool {
             }) {
                 return false;
             }
+            for line in
+                header[line_end + 2..header.len() - 2].split_inclusive(|byte| *byte == b'\n')
+            {
+                let Some(field) = line.strip_suffix(b"\r\n") else {
+                    return false;
+                };
+                let Some(colon) = field.iter().position(|byte| *byte == b':') else {
+                    return false;
+                };
+                if colon == 0
+                    || !field[..colon].iter().all(|byte| {
+                        byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte)
+                    })
+                    || field[colon + 1..]
+                        .iter()
+                        .any(|byte| byte.is_ascii_control() && *byte != b'\t')
+                {
+                    return false;
+                }
+            }
             match (version, status) {
                 (Some(b"HTTP/1.1" | b"HTTP/1.0"), Some(100 | 102..=199)) => {
                     header_start = header_end;
@@ -465,6 +485,72 @@ mod tests {
         let mut response = b"HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n".to_vec();
         response.extend_from_slice(&[b'x'; 9000]);
         assert!(read_http_success(&mut Cursor::new(response)));
+    }
+
+    #[test]
+    fn response_header_fields_reject_invalid_syntax() {
+        let mut fields = vec![
+            b"Missing-Colon\r\n".to_vec(),
+            b": empty-name\r\n".to_vec(),
+            b"Bad Name: value\r\n".to_vec(),
+            b"Bad(Name): value\r\n".to_vec(),
+            b"X-Test : value\r\n".to_vec(),
+            b"X-\xff: value\r\n".to_vec(),
+            b"X-Test: value\r\n folded\r\n".to_vec(),
+            b"X-Test: value\r\n\tcontinued: value\r\n".to_vec(),
+            b"X-Test: value\nX-Other: value\r\n".to_vec(),
+        ];
+        for control in (0u8..=31).chain(std::iter::once(127)) {
+            if control != b'\t' {
+                fields.push([b"X-Test: before".as_slice(), &[control], b"after\r\n"].concat());
+            }
+        }
+        for field in fields {
+            for response in [
+                [b"HTTP/1.1 200 OK\r\n".as_slice(), &field, b"\r\n"].concat(),
+                [
+                    b"HTTP/1.1 103 Early Hints\r\n".as_slice(),
+                    &field,
+                    b"\r\nHTTP/1.1 200 OK\r\n\r\n",
+                ]
+                .concat(),
+                [
+                    b"HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 200 OK\r\n".as_slice(),
+                    &field,
+                    b"\r\n",
+                ]
+                .concat(),
+            ] {
+                for split in 0..=response.len() {
+                    let mut stream =
+                        Cursor::new(&response[..split]).chain(Cursor::new(&response[split..]));
+                    assert!(
+                        !read_http_success(&mut stream),
+                        "accepted invalid header field {field:?}, response={response:?}, split={split}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn response_header_fields_accept_tokens_and_opaque_values() {
+        let mut fields =
+            b"X-!#$%&'*+-.^_`|~09aZ:\tvalue: detail \t\r\nX-Empty:\r\nX-Opaque: ".to_vec();
+        fields.extend(0x80u8..=0xff);
+        fields.extend_from_slice(b"\r\n");
+        let response = [
+            b"HTTP/1.1 103 Early Hints\r\n".as_slice(),
+            &fields,
+            b"\r\nHTTP/1.1 201 Created\r\n",
+            &fields,
+            b"Content-Length: 0\r\n\r\n",
+        ]
+        .concat();
+        for split in 0..=response.len() {
+            let mut stream = Cursor::new(&response[..split]).chain(Cursor::new(&response[split..]));
+            assert!(read_http_success(&mut stream), "split={split}");
+        }
     }
 
     #[test]

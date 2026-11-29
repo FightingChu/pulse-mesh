@@ -124,6 +124,12 @@ fn incomplete_or_invalid_success_headers_keep_cache() {
         b"HTTP/1.1 103 Early\0Hints\r\n\r\nHTTP/1.1 200 OK\r\n\r\n".to_vec(),
         b"HTTP/1.\xff 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
         b"HTTP/1.1 2\xff0 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nMissing-Colon\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nX-Test : value\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nX-Test: before\0after\r\n\r\n".to_vec(),
+        b"HTTP/1.1 103 Early Hints\r\nBad Name: value\r\n\r\nHTTP/1.1 200 OK\r\n\r\n".to_vec(),
+        b"HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 200 OK\r\nX-Test: value\nX-Other: value\r\n\r\n"
+            .to_vec(),
         [b"HTTP/1.1 200 OK\r\nX-Padding: ".as_slice(), &[b'x'; 8192]].concat(),
     ];
     for response in responses {
@@ -152,6 +158,8 @@ fn opaque_status_reasons_allow_successful_cache_replay() {
     for response in [
         b"HTTP/1.1 201 Re\xe7u\r\nContent-Length: 0\r\n\r\n".as_slice(),
         b"HTTP/1.1 103 \xff\r\n\r\nHTTP/1.1 200 Re\xe7u\r\nContent-Length: 0\r\n\r\n".as_slice(),
+        b"HTTP/1.1 201 Created\r\nX-Detail: Re\xe7u\tOK\r\nX-Empty:\r\nContent-Length: 0\r\n\r\n"
+            .as_slice(),
     ] {
         let cache = TestCache::new();
         let body = r#"{"event_id":"opaque-reason"}"#;
