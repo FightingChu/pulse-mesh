@@ -433,6 +433,52 @@ class HTTPTest(unittest.TestCase):
         self.assertIn(r"/sensor\x1b[2J", text)
         self.assertEqual(text.count("\n"), 1)
 
+    def test_get_routing_preserves_semicolon_paths(self):
+        connection = HTTPConnection(*self.server.server_address, timeout=5)
+        self.addCleanup(connection.close)
+        connection.connect()
+        original_socket = connection.sock
+        for path in ("/health", "/health/live"):
+            for prefix in ("", "http://localhost"):
+                for suffix, status in ((";", 404), (";probe=1?key=value", 404), ("", 200), ("?probe=a;b", 200)):
+                    target = prefix + path + suffix
+                    with self.subTest(target=target):
+                        connection.request("GET", target)
+                        with connection.getresponse() as response:
+                            payload = json.load(response)
+                            self.assertEqual(response.status, status)
+                            self.assertEqual(response.headers.get_content_type(), "application/json")
+                            self.assertFalse(response.will_close)
+                            self.assertEqual(payload, {"status": "ok"} if status == 200 else {"error": "not found"})
+                        self.assertIs(connection.sock, original_socket)
+
+    def test_post_routing_preserves_semicolon_paths(self):
+        connection = HTTPConnection(*self.server.server_address, timeout=5)
+        self.addCleanup(connection.close)
+        connection.connect()
+        original_socket = connection.sock
+        body = json.dumps({"device_id": "motor-01", "values": [0.0] * 1024}).encode()
+        for path, operation, field in (("/assess", "assess", "level"), ("/spectrum", "diagnose", "fault")):
+            for prefix in ("", "http://localhost"):
+                for suffix, status in ((";", 404), (";version=2?key=value", 404), ("", 200), ("?probe=a;b", 200)):
+                    target = prefix + path + suffix
+                    with self.subTest(target=target):
+                        with patch.object(main, operation, wraps=getattr(main, operation)) as analyze:
+                            connection.request("POST", target, body=body, headers={"Content-Type": "application/json"})
+                            with connection.getresponse() as response:
+                                payload = json.load(response)
+                                self.assertEqual(response.status, status)
+                                self.assertEqual(response.headers.get_content_type(), "application/json")
+                                self.assertFalse(response.will_close)
+                                if status == 404:
+                                    self.assertEqual(payload, {"error": "not found"})
+                                    analyze.assert_not_called()
+                                else:
+                                    self.assertEqual(payload["device_id"], "motor-01")
+                                    self.assertEqual(payload[field], "normal")
+                                    analyze.assert_called_once()
+                            self.assertIs(connection.sock, original_socket)
+
     def test_unknown_get_route_is_not_found(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(self.base + "/unknown", timeout=5).close()

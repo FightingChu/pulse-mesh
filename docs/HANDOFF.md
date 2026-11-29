@@ -263,6 +263,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 37. 2026-11-29 接续阶段补齐频带能量权重修复后的云端链路回归：在 tools/test_pipeline.py 中加入普通频点与 Nyquist 混合波形，验证高频占比在阈值两侧时分别保存 normal 诊断或生成 bearing_wear 严重告警，保存字段与响应一致。使用本轮构建的 Go/Rust 程序及实际 Python HTTP 服务，编译检查和跨语言回归 1 项通过，既有离线重放与重启恢复场景继续通过。本阶段仅改测试和文档；未重跑各语言单元套件、ESP32 硬件或部署验证。
 
+38. 2026-11-29 接续阶段修复 Python 路由丢弃分号后缀的问题：真实 HTTP 回归复现 `/health;`、`/health/live;probe=1`、`/assess;`、`/spectrum;version=2` 等未注册路径错误返回 200。GET/POST 改用 `urlsplit` 保留完整路径，返回 JSON 404 且不调用分析器；回归覆盖路径形式、绝对 URL、裸分号、带查询的路径后缀，以及合法路径、查询内分号和连接复用。实际通过 Python 编译检查和全量 100 项 unittest，既有畸形 IPv6 请求目标回归继续通过。其他语言、完整跨语言链路及部署本轮未重跑。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。

@@ -2,7 +2,7 @@ import json, math, os, sys, time
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 import spectrum
 
@@ -162,7 +162,7 @@ class H(BaseHTTPRequestHandler):
                 raise ValueError('GET requests must not contain a body')
             if content_lengths and _parse_content_length(content_lengths[0]) != 0:
                 raise ValueError('GET requests must not contain a body')
-            path = urlparse(self.path).path
+            path = urlsplit(self.path).path
         except ValueError as exc:
             self.close_connection = True
             self._send({'error': str(exc)}, 400)
@@ -187,7 +187,7 @@ class H(BaseHTTPRequestHandler):
             body = decoder.decode(text)
             if not isinstance(body, dict):
                 raise ValueError('request body must be a JSON object')
-            path = urlparse(self.path).path
+            path = urlsplit(self.path).path
             if path == '/spectrum':
                 result = diagnose(
                     body.get('device_id', 'unknown'),
