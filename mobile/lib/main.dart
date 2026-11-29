@@ -98,6 +98,10 @@ class _SamplesViewState extends State<SamplesView> {
       if (!mounted) return;
       setState(() {
         samples = data;
+        if (selectedDevice != null &&
+            !data.any((sample) => sample.deviceId == selectedDevice)) {
+          selectedDevice = null;
+        }
         status = 'ok';
       });
     } catch (e) {
