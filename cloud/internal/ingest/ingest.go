@@ -28,13 +28,14 @@ type Sample struct {
 type Store struct {
 	mu           sync.Mutex
 	items        []Sample
-	seen         map[[sha256.Size]byte]struct{}
+	positions    map[[sha256.Size]byte]uint64
+	firstPos     uint64
 	file         *os.File
 	writesFailed uint64
 	closed       bool
 }
 
-func NewStore() *Store { return &Store{seen: make(map[[sha256.Size]byte]struct{})} }
+func NewStore() *Store { return &Store{positions: make(map[[sha256.Size]byte]uint64)} }
 
 func OpenStore(path string) (*Store, error) {
 	if path == "" {
@@ -51,7 +52,8 @@ func OpenStore(path string) (*Store, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("repair sample store: %w", err)
 	}
-	store := &Store{seen: make(map[[sha256.Size]byte]struct{}), file: file}
+	store := NewStore()
+	store.file = file
 	if err := store.load(file); err != nil {
 		_ = file.Close()
 		return nil, err
@@ -85,19 +87,20 @@ func (s *Store) load(file *os.File) error {
 func (s *Store) addMemory(v Sample) bool {
 	key := eventKey(v.DeviceID, v.EventID)
 	if v.EventID != "" {
-		if _, exists := s.seen[key]; exists {
+		if _, exists := s.positions[key]; exists {
 			return false
 		}
-		s.seen[key] = struct{}{}
+		s.positions[key] = s.firstPos + uint64(len(s.items))
 	}
 	s.items = append(s.items, v)
 	if len(s.items) > 10000 {
 		removed := s.items[0]
 		if removed.EventID != "" {
 			removedKey := eventKey(removed.DeviceID, removed.EventID)
-			delete(s.seen, removedKey)
+			delete(s.positions, removedKey)
 		}
 		s.items = s.items[len(s.items)-10000:]
+		s.firstPos++
 	}
 	return true
 }
@@ -111,13 +114,18 @@ func (s *Store) Add(v Sample) (bool, error) {
 }
 
 func (s *Store) AddBatch(samples []Sample) ([]bool, error) {
+	added, _, err := s.AddBatchWithSamples(samples)
+	return added, err
+}
+
+func (s *Store) AddBatchWithSamples(samples []Sample) ([]bool, []Sample, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil, journal.ErrClosed
+		return nil, nil, journal.ErrClosed
 	}
 	if len(samples) == 0 {
-		return []bool{}, nil
+		return []bool{}, []Sample{}, nil
 	}
 	prepared := append([]Sample(nil), samples...)
 	for i := range prepared {
@@ -127,24 +135,26 @@ func (s *Store) AddBatch(samples []Sample) ([]bool, error) {
 	}
 
 	added := make([]bool, len(prepared))
-	batchSeen := make(map[[sha256.Size]byte]struct{}, len(prepared))
+	batchSeen := make(map[[sha256.Size]byte]int, len(prepared))
 	encoded := make([][]byte, 0, len(prepared))
 	for i, sample := range prepared {
 		key := eventKey(sample.DeviceID, sample.EventID)
 		if sample.EventID != "" {
-			if _, exists := s.seen[key]; exists {
+			if position, exists := s.positions[key]; exists {
+				prepared[i] = s.items[position-s.firstPos]
 				continue
 			}
-			if _, exists := batchSeen[key]; exists {
+			if first, exists := batchSeen[key]; exists {
+				prepared[i] = prepared[first]
 				continue
 			}
-			batchSeen[key] = struct{}{}
+			batchSeen[key] = i
 		}
 		added[i] = true
 		if s.file != nil {
 			line, err := json.Marshal(sample)
 			if err != nil {
-				return nil, fmt.Errorf("encode sample %d: %w", i, err)
+				return nil, nil, fmt.Errorf("encode sample %d: %w", i, err)
 			}
 			encoded = append(encoded, append(line, '\n'))
 		}
@@ -159,7 +169,7 @@ func (s *Store) AddBatch(samples []Sample) ([]bool, error) {
 			if !errors.Is(err, journal.ErrCapacity) {
 				s.writesFailed++
 			}
-			return nil, fmt.Errorf("persist sample batch: %w", err)
+			return nil, nil, fmt.Errorf("persist sample batch: %w", err)
 		}
 	}
 	for i, sample := range prepared {
@@ -167,7 +177,7 @@ func (s *Store) AddBatch(samples []Sample) ([]bool, error) {
 			s.addMemory(sample)
 		}
 	}
-	return added, nil
+	return added, prepared, nil
 }
 
 func eventKey(deviceID, eventID string) [sha256.Size]byte {

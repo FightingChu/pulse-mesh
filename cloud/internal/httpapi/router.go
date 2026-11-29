@@ -423,11 +423,11 @@ func processSample(store *ingest.Store, engine *alerts.Engine, sample ingest.Sam
 }
 
 func processSamples(store *ingest.Store, engine *alerts.Engine, samples []ingest.Sample) ([]bool, []alerts.Alert, error) {
-	added, err := store.AddBatch(samples)
+	added, stored, err := store.AddBatchWithSamples(samples)
 	if err != nil {
 		return nil, nil, err
 	}
-	created, err := engine.EvaluateBatchWithError(samples)
+	created, err := engine.EvaluateBatchWithError(stored)
 	if err != nil {
 		return added, nil, err
 	}

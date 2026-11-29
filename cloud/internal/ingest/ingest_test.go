@@ -236,6 +236,99 @@ func TestEventDeduplicationIsBoundedByRetention(t *testing.T) {
 	}
 }
 
+func TestBatchReturnsStoredSamplesAcrossRetentionAndRestart(t *testing.T) {
+	for _, persisted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("persisted=%v", persisted), func(t *testing.T) {
+			path := ""
+			if persisted {
+				path = filepath.Join(t.TempDir(), "samples.jsonl")
+			}
+			store, err := ingest.OpenStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			seed := make([]ingest.Sample, 10001)
+			for index := range seed {
+				seed[index] = ingest.Sample{DeviceID: "motor", EventID: fmt.Sprintf("event-%d", index), Metric: "v", Value: float64(index)}
+			}
+			if _, err := store.AddBatch(seed); err != nil {
+				t.Fatal(err)
+			}
+			if persisted {
+				if err := store.Close(); err != nil {
+					t.Fatal(err)
+				}
+				reopened, err := ingest.OpenStore(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				store = reopened
+			}
+			original := store.List("motor", 1)[0]
+			input := []ingest.Sample{original, original, seed[0], {DeviceID: "motor", Metric: "v", Value: 7}}
+			input[0].Value, input[1].Value, input[2].Value = -1, -2, -3
+			added, stored, err := store.AddBatchWithSamples(input)
+			if err != nil || len(added) != 4 || len(stored) != 4 {
+				t.Fatalf("batch result: added=%v stored=%v err=%v", added, stored, err)
+			}
+			if added[0] || added[1] || !added[2] || !added[3] || stored[0] != original || stored[1] != original || stored[2].Value != -3 || stored[3].Value != 7 {
+				t.Fatalf("retained/evicted/anonymous result: added=%v stored=%+v", added, stored)
+			}
+			if input[0].Value != -1 || input[1].Value != -2 || !input[2].Ts.IsZero() || stored[2].Ts.IsZero() || stored[3].Ts.IsZero() {
+				t.Fatal("input mutation or missing returned timestamps")
+			}
+			stored[0].Value = -99
+			stored[2].Value = -99
+			_, retry, err := store.AddBatchWithSamples([]ingest.Sample{original, seed[0]})
+			if err != nil || len(retry) != 2 || retry[0] != original || retry[1].Value != -3 {
+				t.Fatalf("returned samples alias store: %+v err=%v", retry, err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, batch := range [][]ingest.Sample{nil, {original}} {
+				if added, stored, err := store.AddBatchWithSamples(batch); !errors.Is(err, journal.ErrClosed) || len(added) != 0 || len(stored) != 0 {
+					t.Fatalf("closed batch exposed success: added=%v stored=%v err=%v", added, stored, err)
+				}
+			}
+		})
+	}
+}
+
+func TestConcurrentBatchesReturnOneCanonicalSample(t *testing.T) {
+	store := ingest.NewStore()
+	const workers = 16
+	results := make(chan ingest.Sample, workers)
+	start := make(chan struct{})
+	var wait sync.WaitGroup
+	for index := range workers {
+		wait.Add(1)
+		go func(value int) {
+			defer wait.Done()
+			<-start
+			_, stored, err := store.AddBatchWithSamples([]ingest.Sample{{DeviceID: "motor", EventID: "same", Value: float64(value)}})
+			if err != nil || len(stored) != 1 {
+				t.Errorf("concurrent batch: stored=%v err=%v", stored, err)
+				return
+			}
+			results <- stored[0]
+		}(index)
+	}
+	close(start)
+	wait.Wait()
+	close(results)
+	want := store.List("motor", 1)[0]
+	if store.Count() != 1 || len(results) != workers {
+		t.Fatalf("stored=%d results=%d", store.Count(), len(results))
+	}
+	for result := range results {
+		if result != want {
+			t.Fatalf("returned %+v, stored %+v", result, want)
+		}
+	}
+}
+
 func TestClosedStoreRejectsWritesAndReadinessButKeepsSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "samples.jsonl")
 	store, err := ingest.OpenStore(path)
