@@ -44,25 +44,33 @@ func RepairIncompleteTail(file *os.File) (bool, error) {
 		_, err := file.Seek(0, io.SeekEnd)
 		return false, err
 	}
+	start, err := tailRecordStart(file, size)
+	if err != nil {
+		return false, err
+	}
+	return repairTailRecord(file, start, size)
+}
 
+func tailRecordStart(reader io.ReaderAt, size int64) (int64, error) {
 	buffer := make([]byte, scanChunk)
-	for end := size; end > 0; {
-		start := end - scanChunk
-		if start < 0 {
-			start = 0
-		}
+	minimum := max(int64(0), size-maxJournalRecordBytes-1)
+	for end := size; end > minimum; {
+		start := max(end-scanChunk, minimum)
 		length := int(end - start)
-		if _, err := file.ReadAt(buffer[:length], start); err != nil && !errors.Is(err, io.EOF) {
-			return false, err
+		if _, err := reader.ReadAt(buffer[:length], start); err != nil && !errors.Is(err, io.EOF) {
+			return 0, err
 		}
 		for i := length - 1; i >= 0; i-- {
 			if buffer[i] == '\n' {
-				return repairTailRecord(file, start+int64(i)+1, size)
+				return start + int64(i) + 1, nil
 			}
 		}
 		end = start
 	}
-	return repairTailRecord(file, 0, size)
+	if size > maxJournalRecordBytes {
+		return 0, fmt.Errorf("journal tail exceeds %d-byte validation limit", maxJournalRecordBytes)
+	}
+	return 0, nil
 }
 
 func repairTailRecord(file *os.File, start, size int64) (bool, error) {
