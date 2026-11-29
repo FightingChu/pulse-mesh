@@ -137,10 +137,10 @@ func AppendSyncedLimit(file SyncFile, record []byte, maxBytes int64) error {
 		return errors.Join(writeErr, fmt.Errorf("rollback incomplete journal record: %w", truncateErr))
 	}
 	if seekErr != nil {
-		return errors.Join(writeErr, fmt.Errorf("seek journal after rollback: %w", seekErr))
+		writeErr = errors.Join(writeErr, fmt.Errorf("seek journal after rollback: %w", seekErr))
 	}
 	if syncErr := file.Sync(); syncErr != nil {
-		return errors.Join(writeErr, fmt.Errorf("sync journal rollback: %w", syncErr))
+		writeErr = errors.Join(writeErr, fmt.Errorf("sync journal rollback: %w", syncErr))
 	}
 	return writeErr
 }
