@@ -61,7 +61,7 @@ func (s *Store) load(file *os.File) error {
 		return fmt.Errorf("seek diagnosis store: %w", err)
 	}
 	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024+1) // Include the record's newline.
 	for scanner.Scan() {
 		if len(scanner.Bytes()) == 0 {
 			continue

@@ -2,6 +2,7 @@ package journal_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,76 @@ import (
 	"pulse-mesh/cloud/internal/diagnose"
 	"pulse-mesh/cloud/internal/ingest"
 )
+
+func TestStoresRestoreRecordsAtTailValidationLimit(t *testing.T) {
+	const limit = 2 * 1024 * 1024
+	for _, scenario := range []struct {
+		name   string
+		record string
+		open   func(string) (int, error)
+	}{
+		{"samples", `{"device_id":"motor-01","event_id":"boundary","metric":"vibration","value":1,"padding":""}`, func(path string) (int, error) {
+			store, err := ingest.OpenStore(path)
+			if err != nil {
+				return 0, err
+			}
+			defer store.Close()
+			return store.Count(), nil
+		}},
+		{"diagnoses", `{"device_id":"motor-01","event_id":"boundary","fault":"normal","padding":""}`, func(path string) (int, error) {
+			store, err := diagnose.OpenStore(path, 10)
+			if err != nil {
+				return 0, err
+			}
+			defer store.Close()
+			return store.Count(), nil
+		}},
+		{"alerts", `{"type":"create","alert":{"id":"alert-1","device_id":"motor-01","event_id":"boundary","level":"critical"},"padding":""}`, func(path string) (int, error) {
+			store, err := alerts.OpenStore(path, time.Minute)
+			if err != nil {
+				return 0, err
+			}
+			defer store.Close()
+			return len(store.List("motor-01", true)), nil
+		}},
+	} {
+		for _, size := range []int{limit - 1, limit, limit + 1} {
+			for _, delimited := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/bytes=%d/newline=%v", scenario.name, size, delimited), func(t *testing.T) {
+					record := strings.TrimSuffix(scenario.record, `"}`) + strings.Repeat("x", size-len(scenario.record)) + `"}`
+					original := record
+					if delimited {
+						original += "\n"
+					}
+					path := filepath.Join(t.TempDir(), scenario.name+".jsonl")
+					if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+						t.Fatal(err)
+					}
+					count, openErr := scenario.open(path)
+					want := original
+					if size <= limit {
+						want = record + "\n"
+						if openErr != nil || count != 1 {
+							t.Errorf("restore at accepted record size: count=%d err=%v", count, openErr)
+						}
+						if count, err := scenario.open(path); err != nil || count != 1 {
+							t.Errorf("reopen repaired record: count=%d err=%v", count, err)
+						}
+					} else if openErr == nil {
+						t.Error("store accepted oversized record")
+					}
+					content, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if string(content) != want {
+						t.Errorf("journal changed unexpectedly: got %d bytes, want %d", len(content), len(want))
+					}
+				})
+			}
+		}
+	}
+}
 
 func TestStoresRejectOversizedTailWithoutLosingData(t *testing.T) {
 	for _, scenario := range []struct {
