@@ -247,6 +247,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 29. 2026-11-29 接续阶段收尾并发诊断回归 `cloud/internal/httpapi/diagnosis_concurrent_test.go`：控制两个同事件请求的 AI 返回顺序，分别验证首次保存 normal 或 bearing_wear 时，迟到的不同结果不覆盖诊断、不制造或遗漏告警，两个响应与日志重新打开后的结果一致。中断后核对仅有未跟踪测试文件，未重复提交旧阶段；本轮重新执行 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz，均成功（全量与 race 命中测试缓存）。本阶段只新增回归和文档；在途请求仍可能分别调用 AI，其他语言、完整跨语言链路及部署未重跑。
 
+30. 2026-11-29 接续阶段补充 AI HTTP 正文截断回归：真实 TCP 响应携带完整合法 JSON，但 Content-Length 少收一字节或 chunked 缺少结束块时，验证云端返回 502、后续熔断返回 503、不保存诊断或告警；完整的两类响应作为正向对照。现有业务实现已正确处理，本阶段仅补测试和文档。实际通过 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz；其他语言、完整跨语言链路及部署未重跑。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。

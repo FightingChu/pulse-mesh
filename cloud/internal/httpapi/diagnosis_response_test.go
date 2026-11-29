@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -214,6 +216,91 @@ func TestDiagnosisRejectsInvalidAIUTF8BeforeSideEffects(t *testing.T) {
 				}
 				if aiCalls.Load() != 1 || store.Count() != 0 || len(engine.List("", true)) != 0 {
 					t.Errorf("invalid AI encoding caused side effects: AI=%d diagnoses=%d alerts=%d", aiCalls.Load(), store.Count(), len(engine.List("", true)))
+				}
+			})
+		}
+	}
+}
+
+func TestDiagnosisRejectsTruncatedHTTPBodyContainingCompleteJSON(t *testing.T) {
+	for _, framing := range []string{"content-length", "chunked"} {
+		for _, complete := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/complete=%v", framing, complete), func(t *testing.T) {
+				payload, err := json.Marshal(diagnose.Result{
+					DeviceID: "motor-01", EventID: "framing-event", Fault: "bearing_wear",
+					DominantHz: 120, PeakAmplitude: 0.6, HighBand: 1,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var calls atomic.Int32
+				ai := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+					calls.Add(1)
+					if _, err := io.Copy(io.Discard, request.Body); err != nil {
+						t.Error(err)
+						return
+					}
+					connection, buffer, err := writer.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					defer connection.Close()
+					wire := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+					if framing == "content-length" {
+						length := len(payload)
+						if !complete {
+							length++
+						}
+						wire += "Content-Length: " + strconv.Itoa(length) + "\r\n\r\n" + string(payload)
+					} else {
+						wire += fmt.Sprintf("Transfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n", len(payload), payload)
+						if complete {
+							wire += "0\r\n\r\n"
+						}
+					}
+					if _, err := buffer.WriteString(wire); err != nil {
+						t.Error(err)
+						return
+					}
+					if err := buffer.Flush(); err != nil {
+						t.Error(err)
+					}
+				}))
+				defer ai.Close()
+				store := diagnose.NewStore(10)
+				engine := alerts.New(time.Hour)
+				client := diagnose.NewClientWithBreaker(ai.URL, time.Second, 1, time.Minute)
+				handler := httpapi.New(ingest.NewStore(), engine, client, store)
+				body, err := json.Marshal(diagnose.Request{DeviceID: "motor-01", EventID: "framing-event", Values: make([]float64, 1024)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for attempt, want := range []int{http.StatusBadGateway, http.StatusServiceUnavailable} {
+					if complete {
+						want = http.StatusOK
+					}
+					response := httptest.NewRecorder()
+					handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/diagnose", bytes.NewReader(body)))
+					if response.Code != want {
+						t.Fatalf("attempt %d: status=%d body=%s, want %d", attempt, response.Code, response.Body.String(), want)
+					}
+					if !complete {
+						var result map[string]string
+						if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result["error"] == "" {
+							t.Fatalf("missing JSON error: %s (%v)", response.Body.String(), err)
+						}
+						if attempt == 0 && !strings.Contains(result["error"], "read ai response") {
+							t.Fatalf("truncation was not rejected during body reading: %v", result)
+						}
+					}
+				}
+				wantCount := 0
+				if complete {
+					wantCount = 1
+				}
+				if calls.Load() != 1 || store.Count() != wantCount || len(engine.List("", true)) != wantCount {
+					t.Fatalf("AI=%d diagnoses=%d alerts=%d, want 1/%d/%d", calls.Load(), store.Count(), len(engine.List("", true)), wantCount, wantCount)
 				}
 			})
 		}
