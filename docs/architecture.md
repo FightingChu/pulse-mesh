@@ -164,6 +164,8 @@ Python 接收到全整数数组时，z-score 和频谱分析先用整数运算�
 
 Python AI 在解析 JSON 和执行分析前核对实际收到的请求体长度；连接提前结束、字节数不足 `Content-Length` 时返回 JSON 400 并关闭连接，即使已收到的部分恰好是完整 JSON，也不予处理。显式零长度请求保留原有行为，长度正确的请求仍支持 HTTP keep-alive。
 
+普通 POST 的 `Expect: 100-continue` 握手与正文读取共用长度校验：请求头已表明正文超限、长度非法或重复、缺少长度或存在 Transfer-Encoding 时，直接返回原有 JSON 错误并关闭连接，不先发送 100 Continue。合法请求保留握手与连接复用，包含零长度和恰好 128 KiB 的正文。
+
 Python AI 的 GET 路由拒绝带正文或有歧义的请求长度：非零或非法 `Content-Length`、重复长度头及 `Transfer-Encoding` 返回 JSON 400 并关闭连接，避免未消费的正文被当作下一条请求。无长度头或合法零长度 GET 仍可复用连接，健康检查与未知路由状态不变。
 
 Python AI 的 GET 请求目标解析失败（例如绝对 URL 中 IPv6 方括号不完整或地址非法）时返回 JSON 400 并关闭连接，不再抛出未捕获异常或执行同一连接上的后续请求。合法绝对 URL、查询字符串和 keep-alive 行为保持不变。

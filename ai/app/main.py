@@ -128,6 +128,33 @@ def _validate_json_nesting(text):
 class H(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
+    def _post_content_length(self):
+        if self.headers.get_all('Transfer-Encoding'):
+            self.close_connection = True
+            self._send({'error': 'transfer encoding is not supported'}, 400)
+            return None
+        content_lengths = self.headers.get_all('Content-Length') or []
+        if len(content_lengths) != 1:
+            self.close_connection = True
+            self._send({'error': 'exactly one content-length header is required'}, 411)
+            return None
+        try:
+            n = _parse_content_length(content_lengths[0])
+        except ValueError:
+            self.close_connection = True
+            self._send({'error': 'invalid content-length'}, 400)
+            return None
+        if n > MAX_BODY_BYTES:
+            self.close_connection = True
+            self._send({'error': 'request body too large'}, 413)
+            return None
+        return n
+
+    def handle_expect_100(self):
+        if self.command == 'POST' and self._post_content_length() is None:
+            return False
+        return super().handle_expect_100()
+
     def do_GET(self):
         try:
             content_lengths = self.headers.get_all('Content-Length') or []
@@ -146,24 +173,8 @@ class H(BaseHTTPRequestHandler):
             self._send({'error': 'not found'}, 404)
     def do_POST(self):
         try:
-            if self.headers.get_all('Transfer-Encoding'):
-                self.close_connection = True
-                self._send({'error': 'transfer encoding is not supported'}, 400)
-                return
-            content_lengths = self.headers.get_all('Content-Length') or []
-            if len(content_lengths) != 1:
-                self.close_connection = True
-                self._send({'error': 'exactly one content-length header is required'}, 411)
-                return
-            try:
-                n = _parse_content_length(content_lengths[0])
-            except ValueError:
-                self.close_connection = True
-                self._send({'error': 'invalid content-length'}, 400)
-                return
-            if n > MAX_BODY_BYTES:
-                self.close_connection = True
-                self._send({'error': 'request body too large'}, 413)
+            n = self._post_content_length()
+            if n is None:
                 return
             raw = self.rfile.read(n)
             if len(raw) != n:

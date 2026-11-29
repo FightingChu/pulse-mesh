@@ -201,6 +201,62 @@ class HTTPTest(unittest.TestCase):
             server.server_close()
             thread.join(timeout=5)
 
+    def test_expect_continue_rejects_invalid_post_headers_before_body(self):
+        for path, operation in (("/assess", "assess"), ("/spectrum", "diagnose")):
+            for framing, status in (
+                (b"Content-Length: 131073\r\n", 413),
+                (b"Content-Length: +2\r\n", 400),
+                (b"Content-Length: 2\r\nContent-Length: 2\r\n", 411),
+                (b"Transfer-Encoding: chunked\r\n", 400),
+                (b"", 411),
+            ):
+                with self.subTest(path=path, framing=framing):
+                    with patch.object(main, operation, wraps=getattr(main, operation)) as analyze:
+                        with socket.create_connection(self.server.server_address, timeout=5) as client:
+                            client.sendall(
+                                ("POST %s HTTP/1.1\r\nHost: localhost\r\n" % path).encode()
+                                + framing + b"Expect: 100-continue\r\n\r\n"
+                            )
+                            chunks = []
+                            while chunk := client.recv(4096):
+                                chunks.append(chunk)
+                            wire = b"".join(chunks)
+                        self.assertTrue(wire.startswith(("HTTP/1.1 %d " % status).encode()), wire)
+                        self.assertNotIn(b"100 Continue", wire)
+                        self.assertEqual(wire.count(b"HTTP/1.1 "), 1)
+                        headers, body = wire.split(b"\r\n\r\n", 1)
+                        self.assertIn(b"Content-Type: application/json", headers)
+                        self.assertIn(("Content-Length: %d\r\n" % len(body)).encode(), headers + b"\r\n")
+                        self.assertIn("error", json.loads(body))
+                        analyze.assert_not_called()
+
+    def test_expect_continue_accepts_valid_post_and_keeps_connection(self):
+        for path, body, field in (
+            ("/assess", b"", "level"),
+            ("/assess", b"{}", "level"),
+            ("/assess", b"{}" + b" " * (main.MAX_BODY_BYTES - 2), "level"),
+            ("/spectrum", json.dumps({"device_id": "motor-01", "values": [0.0] * 1024}).encode(), "fault"),
+        ):
+            with self.subTest(path=path, length=len(body)):
+                with socket.create_connection(self.server.server_address, timeout=5) as client:
+                    client.sendall(
+                        ("POST %s HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n" % (path, len(body))).encode()
+                    )
+                    with client.makefile("rb") as reader:
+                        self.assertEqual(reader.readline(), b"HTTP/1.1 100 Continue\r\n")
+                        self.assertEqual(reader.readline(), b"\r\n")
+                    client.sendall(body)
+                    with HTTPResponse(client) as response:
+                        response.begin()
+                        self.assertEqual(response.status, 200)
+                        self.assertFalse(response.will_close)
+                        self.assertEqual(json.load(response)[field], "normal")
+                    client.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    with HTTPResponse(client) as response:
+                        response.begin()
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(json.load(response), {"status": "ok"})
+
     def test_server_close_waits_for_rejection_workers(self):
         slow_entered = threading.Event()
         rejection_entered = threading.Event()

@@ -229,6 +229,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 20. 2026-11-29 接续阶段将 Nyquist 舍入边界加入 `tools/test_pipeline.py`：使用本轮构建的 Go/Rust 程序及实际 Python AI HTTP 服务，覆盖采样率 240.009、240.011、240.03、1000 Hz，验证主频报告、幅值、故障结果、重复请求不再调用 AI 且不重复保存。原离线重放和云端重启恢复场景继续通过；实际通过跨语言回归 1 项、Python 全量 94 项及编译检查。本阶段不改业务实现，未重跑 Go/Rust 单元套件、Flutter、ESP32 或部署验证。
 
+21. 2026-11-29 接续阶段修复 Python 普通 POST 在请求头已非法时仍发送 100 Continue 的问题：已用真实 TCP 连接复现超限、非法/重复/缺失 Content-Length 和 Transfer-Encoding 请求先收到 100 再收到错误。提取共用 POST 长度校验，在握手前直接拒绝这些请求，保留原状态码和错误文案。回归覆盖两个分析入口、不调用分析器、合法握手、零长度、128 KiB 边界和连接复用；实际通过 Python 编译检查及全量 96 项 unittest。其他语言、完整跨语言链路及部署本轮未重跑。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。
