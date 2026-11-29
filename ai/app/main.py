@@ -256,11 +256,13 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
                 )
                 with self._rejection_threads_lock:
                     self._rejection_threads.add(thread)
-                thread.start()
+                    try:
+                        thread.start()
+                    except Exception:
+                        self._rejection_threads.discard(thread)
+                        raise
             except Exception:
                 self._rejection_slots.release()
-                with self._rejection_threads_lock:
-                    self._rejection_threads.discard(thread)
                 self.shutdown_request(request)
                 raise
             return

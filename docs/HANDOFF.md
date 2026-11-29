@@ -223,6 +223,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 17. 2026-11-29 接续阶段修复固件 JSON 数值受 LC_NUMERIC 影响的问题：已在 Windows 德语、法语区域设置下复现样本和频谱输出逗号小数、生成非法 JSON。共用 `JsonWriter::appendDouble` 改用 C++17 `std::to_chars`，保留固定小数位数、有限值检查及调用方容量约束，不修改进程区域设置。实际通过 CMake 构建、CTest 1/1 和模拟器 JSON 输出测试 1 项；既有大数和缓冲区边界回归继续通过。ESP32 工具链的浮点 to_chars 支持、其他语言及部署本轮未验证。
 
+18. 2026-11-29 接续阶段修复 Python 过载线程启动与服务关闭的竞态：事件同步配合真实线程复现 `server_close` 等待已登记但未启动线程时抛出 RuntimeError。将登记、启动及启动失败移除登记放在同一锁内；既有名额释放和连接清理保留。实际通过 Python 编译检查和全量 94 项 unittest，包括原有启动失败与过载清理回归；其他语言、完整跨语言链路及部署本轮未重跑。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。

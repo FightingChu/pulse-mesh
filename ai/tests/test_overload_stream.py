@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -211,6 +212,72 @@ class OverloadStreamTest(unittest.TestCase):
                 self.assertTrue(server._rejection_slots.acquire(blocking=False))
                 self.assertFalse(server._rejection_slots.acquire(blocking=False))
                 server._rejection_slots.release()
+
+    def test_server_close_waits_for_rejection_thread_start(self):
+        server = main.BoundedThreadingHTTPServer(
+            ('127.0.0.1', 0), main.H, max_workers=1, max_rejection_workers=1
+        )
+        self.addCleanup(server.server_close)
+        self.assertTrue(server._worker_slots.acquire(blocking=False))
+        self.addCleanup(server._worker_slots.release)
+        client = ScriptedSocket([b'GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n'])
+        start_entered = threading.Event()
+        release_start = threading.Event()
+        close_entered = threading.Event()
+        close_finished = threading.Event()
+        errors = []
+        start_thread = threading.Thread.start
+        close_listener = main.ThreadingHTTPServer.server_close
+
+        def delayed_start(thread):
+            start_entered.set()
+            if not release_start.wait(timeout=3):
+                raise RuntimeError('test did not release thread startup')
+            start_thread(thread)
+
+        def observe_close(instance):
+            close_listener(instance)
+            close_entered.set()
+
+        def accept_request():
+            try:
+                server.process_request(client, ('127.0.0.1', 1))
+            except Exception as error:
+                errors.append(error)
+
+        def close_server():
+            try:
+                server.server_close()
+            except Exception as error:
+                errors.append(error)
+            finally:
+                close_finished.set()
+
+        producer = threading.Thread(target=accept_request)
+        closer = threading.Thread(target=close_server)
+        with patch.object(main.threading.Thread, 'start', delayed_start), \
+                patch.object(main.ThreadingHTTPServer, 'server_close', observe_close):
+            start_thread(producer)
+            try:
+                self.assertTrue(start_entered.wait(timeout=2))
+                start_thread(closer)
+                self.assertTrue(close_entered.wait(timeout=2))
+                self.assertFalse(close_finished.wait(timeout=0.05),
+                                 'close returned before rejection startup: %r' % errors)
+            finally:
+                release_start.set()
+                producer.join(timeout=5)
+                if closer.ident is not None:
+                    closer.join(timeout=5)
+        self.assertFalse(producer.is_alive())
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(client.closed)
+        self.assertTrue(client.response.startswith(b'HTTP/1.1 503 '))
+        self.assertEqual(server._rejection_threads, set())
+        self.assertTrue(server._rejection_slots.acquire(blocking=False))
+        self.assertFalse(server._rejection_slots.acquire(blocking=False))
+        server._rejection_slots.release()
 
 
 if __name__ == '__main__':
