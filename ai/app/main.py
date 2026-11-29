@@ -32,6 +32,11 @@ def baseline(values):
 def zscore(value, history):
     if len(history) < MIN_HISTORY:
         return 0.0
+    if (isinstance(value, int) or any(isinstance(item, int) for item in history)) and all(
+        isinstance(item, int) or item.is_integer() for item in [value, *history]
+    ):
+        value = int(value)
+        history = [int(item) for item in history]
     minimum, maximum = min(history), max(history)
     if isinstance(value, int) and all(isinstance(item, int) for item in history):
         offset = (minimum + maximum) // 2

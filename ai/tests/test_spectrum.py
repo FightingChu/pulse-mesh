@@ -98,6 +98,25 @@ class SpectrumTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             spectrum.fft([1.0, 2.0, 3.0])
 
+    def test_mixed_integral_baselines_preserve_small_vibrations(self):
+        for cycle in ((1, 0.0, -1, 0.0), (1, 0.0), (-1, 0.0)):
+            values = list(cycle) * (N // len(cycle))
+            expected = spectrum.diagnose(values, RATE, 25.0)
+            for offset in (10**16, 10**18, 2**330, -(10**18), -(2**330)):
+                with self.subTest(cycle=cycle, offset=offset):
+                    shifted = [offset + value for value in values]
+                    original = shifted.copy()
+                    self.assertEqual(spectrum.diagnose(shifted, RATE, 25.0), expected)
+                    self.assertEqual(spectrum.analyze(shifted, RATE),
+                                     {key: value for key, value in expected.items() if key != "fault"})
+                    self.assertEqual(shifted, original)
+                    self.assertIs(type(shifted[1]), float)
+
+    def test_mixed_fractional_values_preserve_spectrum(self):
+        values = [1, 0.5, -1, -0.5] * (N // 4)
+        self.assertEqual(spectrum.diagnose(values, RATE, 25.0),
+                         spectrum.diagnose([float(value) for value in values], RATE, 25.0))
+
     def test_tone_25hz_is_imbalance(self):
         result = spectrum.diagnose(tone(25.0), RATE, 25.0)
         self.assertAlmostEqual(result["dominant_hz"], 25.0, delta=2.0)

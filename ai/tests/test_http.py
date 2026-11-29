@@ -527,6 +527,31 @@ class HTTPTest(unittest.TestCase):
         self.assertEqual(payload["level"], "normal")
         self.assertEqual(payload["rms"], 0.0)
 
+    def test_post_preserves_mixed_integral_baselines(self):
+        for offset in (10**18, -(10**18)):
+            for path, values in (
+                ("/assess", [offset + 1, float(offset), offset + 1, offset + 5]),
+                ("/spectrum", [offset + value for value in (1, 0.0, -1, 0.0)] * 256),
+            ):
+                with self.subTest(path=path, offset=offset):
+                    request = urllib.request.Request(
+                        self.base + path,
+                        data=json.dumps({"device_id": "mixed-motor", "values": values}).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        self.assertEqual(response.status, 200)
+                        payload = json.load(response)
+                    if path == "/assess":
+                        self.assertEqual(payload["z"], 9.192)
+                        self.assertEqual(payload["level"], "critical")
+                        self.assertEqual(payload["last"], offset + 5)
+                    else:
+                        self.assertEqual(payload["dominant_hz"], 250.0)
+                        self.assertEqual(payload["peak_amplitude"], 1.0)
+                        self.assertEqual(payload["high_band"], 1.0)
+                        self.assertEqual(payload["fault"], "bearing_wear")
+
     def test_post_numeric_overflow_returns_json_error(self):
         maximum = float.fromhex("0x1.fffffffffffffp+1023")
         cases = (

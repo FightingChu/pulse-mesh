@@ -150,6 +150,37 @@ class AssessTest(unittest.TestCase):
         self.assertEqual(result["z"], round(expected, 3))
         self.assertEqual(result["level"], "critical")
 
+    def test_mixed_integral_baselines_preserve_anomaly_scores(self):
+        for offset in (10**16, 10**18, 2**330, -(10**18), -(2**330), 10**100 + 1):
+            for values in (
+                [offset + 1, float(offset), offset + 1, offset + 5],
+                [offset - 1, float(offset), offset - 1, offset - 5],
+                [offset + 1, float(offset), offset - 1, offset + 4],
+                [float(offset), offset + 1, offset - 1, offset + 5],
+                [offset - 1, offset - 2, offset - 3, float(offset)],
+            ):
+                with self.subTest(offset=offset, values=values):
+                    with localcontext() as context:
+                        context.prec = 400
+                        exact = [Decimal(item) for item in values]
+                        mean = sum(exact[:-1]) / 3
+                        sd = (sum((item - mean)**2 for item in exact[:-1]) / 3).sqrt()
+                        expected = float((exact[-1] - mean) / max(sd, Decimal("0.000001")))
+                    self.assertAlmostEqual(main.zscore(values[-1], values[:-1]), expected, places=12)
+                    result = main.assess("motor-01", "vibration_rms", values)
+                    self.assertEqual(result["z"], round(expected, 3))
+                    self.assertEqual(result["level"], "critical" if abs(expected) >= 6 else "warning" if abs(expected) >= 3 else "normal")
+                    self.assertEqual(result["last"], values[-1])
+                    self.assertIs(type(result["last"]), type(values[-1]))
+
+    def test_mixed_fractional_values_preserve_anomaly_scores(self):
+        for values in ([1, 1.5, 2, 4.5], [1.5, 2, 2.5, 8], [-2, -1.5, -1, -4.5]):
+            with self.subTest(values=values):
+                mean = sum(values[:-1]) / 3
+                sd = math.sqrt(sum((item - mean)**2 for item in values[:-1]) / 3)
+                expected = (values[-1] - mean) / sd
+                self.assertAlmostEqual(main.zscore(values[-1], values[:-1]), expected, places=12)
+
     def test_diagnose_rejects_non_numeric_frequencies(self):
         for field in ("sample_rate_hz", "rotation_hz"):
             for invalid in (True, False, None, "1000", [], {}, 10**400, float("inf"), float("nan")):
