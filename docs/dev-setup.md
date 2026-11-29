@@ -52,6 +52,8 @@ firmware 构建后产物为 `build/pulse_firmware.exe`，直接跑会输出 JSON
 
 `tools/test_pipeline.py` 使用实际 Rust 网关、Go 云端可执行程序和 Python AI HTTP 服务，验证 `1e200` 幅值波形的离线缓存、上线重放、诊断告警、告警确认、云端重启恢复和重复事件去重。服务只绑定本机临时端口，缓存与日志使用临时目录；缺少可执行程序或链路失败会直接报错，不跳过验证。Windows 上测试强制终止自己的云端子进程后重启，覆盖同步日志恢复，不代表优雅退出或部署验证。
 
+同一回归还直接向 Go 诊断入口发送 Nyquist 频点波形，覆盖小数采样率在 Python 两位小数报告中的向上/向下舍入和精确边界，并验证 Go 接受合法结果、重复请求复用结果且不再调用 AI。
+
 先使用已安装工具构建，Go 与 Python 不在 PATH 时替换为实际绝对路径。Rust 必须从现有 ASCII junction 的 `edge` 目录构建，以使用该目录的 GNU 工具链覆盖；仅传 `--manifest-path` 不会切换当前目录的工具链。
 
 ```powershell

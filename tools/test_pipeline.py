@@ -176,6 +176,28 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(snapshot(), saved)
         self.assertEqual(ai_calls, ["/spectrum", "/spectrum"], "duplicate diagnosis reached AI after restart")
 
+        for rate, reported in ((240.009, 120.0), (240.011, 120.01), (240.03, 120.02), (1000, 500.0)):
+            with self.subTest(nyquist_sample_rate=rate):
+                payload = json.dumps({
+                    "device_id": "nyquist-motor", "event_id": "rate-%s" % rate,
+                    "values": [1.0, -1.0] * 512, "sample_rate_hz": rate, "rotation_hz": 0,
+                }).encode()
+                previous_calls = len(ai_calls)
+                previous_count = len(snapshot()["diagnoses"])
+                status, response = request("/api/v1/diagnose", payload)
+                self.assertEqual(status, 200)
+                self.assertEqual(response["diagnosis"]["dominant_hz"], reported)
+                self.assertEqual(response["diagnosis"]["peak_amplitude"], 1.0)
+                self.assertEqual(response["diagnosis"]["fault"], "bearing_wear")
+                self.assertEqual(len(ai_calls), previous_calls + 1)
+                status, retry = request("/api/v1/diagnose", payload)
+                self.assertEqual(status, 200)
+                self.assertTrue(retry["duplicate"])
+                self.assertIsNone(retry["alert"])
+                self.assertEqual(retry["diagnosis"], response["diagnosis"])
+                self.assertEqual(len(ai_calls), previous_calls + 1)
+                self.assertEqual(len(snapshot()["diagnoses"]), previous_count + 1)
+
 
 if __name__ == "__main__":
     unittest.main()
