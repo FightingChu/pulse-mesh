@@ -1,13 +1,17 @@
 package ingest_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"pulse-mesh/cloud/internal/ingest"
 	"pulse-mesh/cloud/internal/journal"
@@ -173,6 +177,70 @@ func TestAddBatchDeduplicatesInsideBatchAndAcrossRestarts(t *testing.T) {
 	}
 	if got := reopened.Count(); got != 2 {
 		t.Fatalf("reopened count = %d, want 2", got)
+	}
+}
+
+func TestBatchEncodingFailurePreservesJournalAndAllowsRetry(t *testing.T) {
+	for _, field := range []string{"value", "timestamp"} {
+		t.Run(field, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "samples.jsonl")
+			store, err := ingest.OpenStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			if _, err := store.Add(ingest.Sample{DeviceID: "motor", EventID: "saved", Metric: "v", Value: 1}); err != nil {
+				t.Fatal(err)
+			}
+			before := store.List("", 10)
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			batch := []ingest.Sample{
+				{DeviceID: "motor", EventID: "first", Metric: "v", Value: 2},
+				{DeviceID: "motor", EventID: "second", Metric: "v", Value: 3},
+			}
+			if field == "value" {
+				batch[1].Value = math.NaN()
+			} else {
+				batch[1].Ts = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				added, stored, err := store.AddBatchWithSamples(batch)
+				if err == nil || len(added) != 0 || len(stored) != 0 {
+					t.Fatalf("failed batch exposed successful items: added=%v stored=%v err=%v", added, stored, err)
+				}
+				content, err := os.ReadFile(path)
+				if err != nil || !bytes.Equal(content, original) || !reflect.DeepEqual(store.List("", 10), before) {
+					t.Fatalf("attempt %d changed journal or memory: error=%v", attempt, err)
+				}
+				count, journalBytes, failures := store.Stats()
+				if count != 1 || journalBytes != int64(len(original)) || failures != 0 || !batch[0].Ts.IsZero() {
+					t.Fatalf("encoding failure changed state: count=%d bytes=%d failures=%d timestamp=%v", count, journalBytes, failures, batch[0].Ts)
+				}
+			}
+			batch[1].Value, batch[1].Ts = 3, time.Time{}
+			added, stored, err := store.AddBatchWithSamples(batch)
+			if err != nil || len(added) != 2 || !added[0] || !added[1] || len(stored) != 2 {
+				t.Fatalf("corrected retry was consumed by failed batch: added=%v stored=%v err=%v", added, stored, err)
+			}
+			want := store.List("", 10)
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			restored, err := ingest.OpenStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer restored.Close()
+			if !reflect.DeepEqual(restored.List("", 10), want) || restored.Count() != 3 {
+				t.Fatal("corrected batch did not survive restart")
+			}
+			if added, err := restored.AddBatch(batch); err != nil || len(added) != 2 || added[0] || added[1] {
+				t.Fatalf("corrected batch did not deduplicate after restart: added=%v err=%v", added, err)
+			}
+		})
 	}
 }
 
