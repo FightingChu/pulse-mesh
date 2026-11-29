@@ -2,6 +2,10 @@ package journal
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -56,6 +60,66 @@ func TestTailScanStopsAtValidationBoundary(t *testing.T) {
 			}
 			if reader.readBytes > min(scenario.size, int64(limit+1)) {
 				t.Errorf("read %d bytes for a tail limited to %d", reader.readBytes, limit)
+			}
+		})
+	}
+}
+
+func TestTailScanRejectsFileShorterThanSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shortened.jsonl")
+	const original = "{\"event\":\"saved\"}\n{\"event\":\"tail\"}"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := file.Truncate(int64(len(original) - 2)); err != nil {
+		t.Fatal(err)
+	}
+	if start, err := tailRecordStart(file, int64(len(original))); !errors.Is(err, io.EOF) {
+		t.Fatalf("short read returned start=%d error=%v, want EOF", start, err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil || string(content) != original[:len(original)-2] {
+		t.Fatalf("scan changed shortened file: content=%q error=%v", content, err)
+	}
+}
+
+type tailReadResult struct {
+	count int
+	err   error
+}
+
+func (r tailReadResult) ReadAt(buffer []byte, _ int64) (int, error) {
+	copy(buffer, "\nxx")
+	return r.count, r.err
+}
+
+func TestTailScanChecksReadCountAndError(t *testing.T) {
+	readFailure := errors.New("read failed")
+	for _, scenario := range []struct {
+		count int
+		err   error
+		want  error
+	}{
+		{0, io.EOF, io.EOF},
+		{1, io.EOF, io.EOF},
+		{1, nil, io.ErrUnexpectedEOF},
+		{1, readFailure, readFailure},
+		{3, readFailure, readFailure},
+		{3, io.EOF, nil},
+		{3, nil, nil},
+	} {
+		t.Run(fmt.Sprintf("count=%d/error=%v", scenario.count, scenario.err), func(t *testing.T) {
+			start, err := tailRecordStart(tailReadResult{scenario.count, scenario.err}, 3)
+			if !errors.Is(err, scenario.want) {
+				t.Fatalf("start=%d error=%v, want %v", start, err, scenario.want)
+			}
+			if scenario.want == nil && start != 1 {
+				t.Fatalf("complete read returned start=%d, want 1", start)
 			}
 		})
 	}

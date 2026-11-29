@@ -57,8 +57,12 @@ func tailRecordStart(reader io.ReaderAt, size int64) (int64, error) {
 	for end := size; end > minimum; {
 		start := max(end-scanChunk, minimum)
 		length := int(end - start)
-		if _, err := reader.ReadAt(buffer[:length], start); err != nil && !errors.Is(err, io.EOF) {
+		n, err := reader.ReadAt(buffer[:length], start)
+		if err != nil && (!errors.Is(err, io.EOF) || n != length) {
 			return 0, err
+		}
+		if n != length {
+			return 0, io.ErrUnexpectedEOF
 		}
 		for i := length - 1; i >= 0; i-- {
 			if buffer[i] == '\n' {
