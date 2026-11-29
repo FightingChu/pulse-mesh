@@ -115,6 +115,80 @@ fn large_finite_waveform_can_be_cached_without_changing_payload() {
 }
 
 #[test]
+fn legacy_json_tabs_are_preserved_during_replay() {
+    for body in [
+        "{\t\"event_id\":\"legacy\",\"device_id\":\"motor-01\",\"metric\":\"v\",\"value\":1}",
+        "\t {\"event_id\":\"legacy\",\"value\":\t1}\t",
+        "{\"event_id\":\"legacy\",\"value\":1}\t",
+    ] {
+        for prefix in ["", "/api/v1/samples\t"] {
+            for (status, expected) in [(201, 1), (503, 0)] {
+                let cache = TestCache::new();
+                let original = format!("{prefix}{body}\n");
+                fs::write(cache.path(), &original).unwrap();
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let address = listener.local_addr().unwrap().to_string();
+                let replay_path = cache.0.clone();
+                let replay = thread::spawn(move || flush_cache(&address, &replay_path));
+                let received = loop {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let received = read_request(&mut stream);
+                            write!(
+                                stream,
+                                "HTTP/1.1 {status} Result\r\nContent-Length: 0\r\n\r\n"
+                            )
+                            .unwrap();
+                            break Some(received);
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            if replay.is_finished() {
+                                break None;
+                            }
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                        Err(error) => panic!("accept replay: {error}"),
+                    }
+                };
+                let acknowledged = replay.join().unwrap();
+                assert_eq!(
+                    received.as_deref(),
+                    Some(body),
+                    "prefix={prefix:?} status={status}"
+                );
+                assert_eq!(acknowledged, expected);
+                if expected == 1 {
+                    assert!(!cache.path().exists());
+                } else {
+                    assert_eq!(fs::read(cache.path()).unwrap(), original.as_bytes());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unsupported_cache_routes_are_not_treated_as_legacy_json() {
+    for route in ["/unknown", "/api/v1/samples/", " /api/v1/samples"] {
+        let cache = TestCache::new();
+        let original = format!("{route}\t{{\t\"event_id\":\"preserve\"}}\n");
+        fs::write(cache.path(), &original).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            flush_cache(&listener.local_addr().unwrap().to_string(), cache.path()),
+            0
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(fs::read(cache.path()).unwrap(), original.as_bytes());
+    }
+}
+
+#[test]
 fn incomplete_or_invalid_success_headers_keep_cache() {
     let responses = [
         b"HTTP/1.1 200 OK\r\n".to_vec(),

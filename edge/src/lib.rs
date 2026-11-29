@@ -442,7 +442,11 @@ pub fn flush_cache(addr: &str, path: &Path) -> usize {
     }
     let mut sent = 0;
     for line in &lines {
-        let (route, body) = line.split_once('\t').unwrap_or((SAMPLE_PATH, *line));
+        let (route, body) = if line.trim_start_matches([' ', '\t', '\r']).starts_with('{') {
+            (SAMPLE_PATH, *line)
+        } else {
+            line.split_once('\t').unwrap_or((SAMPLE_PATH, *line))
+        };
         if body.len() > MAX_RECORD_BYTES
             || (route != SAMPLE_PATH && route != BATCH_PATH && route != DIAGNOSE_PATH)
         {
