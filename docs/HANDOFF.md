@@ -245,6 +245,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 28. 2026-11-29 接续阶段修复 Rust 环境变量非法 Unicode 被当作缺失的问题：已通过子进程复现非法 PULSE_CLOUD_ADDR 静默选用默认地址。from_env 区分 NotPresent 与 NotUnicode，后者返回含变量名的配置错误；隔离子进程回归覆盖全部网关配置变量、缺省值和合法 Unicode 缓存路径。实际通过 Rust 格式检查及 32 项单测、1 项环境配置、4 项 JSON、14 项 outbox、3 项波形测试。本轮在 Windows 运行，Unix 非 UTF-8 环境变量分支未验证；其他语言、完整跨语言链路及部署未重跑。
 
+29. 2026-11-29 接续阶段收尾并发诊断回归 `cloud/internal/httpapi/diagnosis_concurrent_test.go`：控制两个同事件请求的 AI 返回顺序，分别验证首次保存 normal 或 bearing_wear 时，迟到的不同结果不覆盖诊断、不制造或遗漏告警，两个响应与日志重新打开后的结果一致。中断后核对仅有未跟踪测试文件，未重复提交旧阶段；本轮重新执行 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz，均成功（全量与 race 命中测试缓存）。本阶段只新增回归和文档；在途请求仍可能分别调用 AI，其他语言、完整跨语言链路及部署未重跑。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。
