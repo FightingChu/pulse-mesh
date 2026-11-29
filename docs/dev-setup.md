@@ -47,3 +47,28 @@ cd firmware; cmake -S . -B build -G "MinGW Makefiles"; cmake --build build
 ```
 
 firmware 构建后产物为 `build/pulse_firmware.exe`，直接跑会输出 JSON 行，第 43 行是 critical 尖峰。
+
+## 跨语言链路回归
+
+`tools/test_pipeline.py` 使用实际 Rust 网关、Go 云端可执行程序和 Python AI HTTP 服务，验证 `1e200` 幅值波形的离线缓存、上线重放、诊断告警、告警确认、云端重启恢复和重复事件去重。服务只绑定本机临时端口，缓存与日志使用临时目录；缺少可执行程序或链路失败会直接报错，不跳过验证。Windows 上测试强制终止自己的云端子进程后重启，覆盖同步日志恢复，不代表优雅退出或部署验证。
+
+先使用已安装工具构建，Go 与 Python 不在 PATH 时替换为实际绝对路径。Rust 必须从现有 ASCII junction 的 `edge` 目录构建，以使用该目录的 GNU 工具链覆盖；仅传 `--manifest-path` 不会切换当前目录的工具链。
+
+```powershell
+$repo = 'E:\项目开发\pulse-mesh'
+$pipelineBuild = Join-Path $env:TEMP ('pulse-pipeline-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $pipelineBuild | Out-Null
+$env:PULSE_CLOUD_EXE = Join-Path $pipelineBuild 'pulse-api.exe'
+Set-Location (Join-Path $repo 'cloud')
+go build -o $env:PULSE_CLOUD_EXE ./cmd/api
+if ($LASTEXITCODE -ne 0) { throw 'Go API build failed' }
+Set-Location 'C:\pulse-mesh-link\edge'
+$env:CARGO_TARGET_DIR = 'C:\pulse-mesh-target'
+$env:CARGO_NET_OFFLINE = 'true'
+cargo build
+if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
+$env:PULSE_EDGE_EXE = 'C:\pulse-mesh-target\debug\pulse-edge.exe'
+Set-Location $repo
+python -m unittest discover -s tools -p test_pipeline.py -v
+if ($LASTEXITCODE -ne 0) { throw 'Pipeline regression failed' }
+```

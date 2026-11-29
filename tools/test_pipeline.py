@@ -1,0 +1,181 @@
+import json
+import math
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai" / "app"))
+
+import main as ai
+
+
+class PipelineTest(unittest.TestCase):
+    def test_offline_replay_and_restart_preserve_large_diagnoses(self):
+        cloud_exe = str(Path(os.environ["PULSE_CLOUD_EXE"]).resolve(strict=True))
+        edge_exe = str(Path(os.environ["PULSE_EDGE_EXE"]).resolve(strict=True))
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="pulse-pipeline-")))
+        ai_calls = []
+        ai_connections = set()
+        stopped_connections = set()
+        ai_errors = []
+        self.addCleanup(lambda: self.assertEqual(ai_errors, [], "unexpected AI handler errors"))
+
+        class Handler(ai.H):
+            def do_POST(self):
+                ai_calls.append(self.path)
+                ai_connections.add(self.client_address)
+                super().do_POST()
+
+            def log_message(self, *args):
+                pass
+
+        class Server(ai.BoundedThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                error = sys.exception()
+                if isinstance(error, ConnectionResetError) and client_address in stopped_connections:
+                    return
+                ai_errors.append(repr(error))
+                super().handle_error(request, client_address)
+
+        server = Server(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        reservation = self.enterContext(socket.socket())
+        reservation.bind(("127.0.0.1", 0))
+        cloud_address = "%s:%d" % reservation.getsockname()
+        base_url = "http://" + cloud_address
+        cache = workspace / "cache.jsonl"
+        config = os.environ.copy()
+        config.update(
+            PULSE_ADDR=cloud_address,
+            PULSE_AI_URL="http://%s:%d" % server.server_address,
+            PULSE_DATA_DIR=str(workspace / "data"),
+            PULSE_ALERT_WINDOW="5m",
+            PULSE_CLOUD_ADDR=cloud_address,
+            PULSE_CACHE_PATH=str(cache),
+            PULSE_SAMPLE_COUNT="1",
+            PULSE_SAMPLE_INTERVAL_MS="0",
+            PULSE_SAMPLE_RATE_HZ="1000",
+            PULSE_ROTATION_HZ="25",
+            PULSE_BEARING_AMPLITUDE="1e200",
+            PULSE_EDGE_DEVICE_ID="motor-01",
+        )
+        creation_flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        def run_edge():
+            completed = subprocess.run(
+                [edge_exe], cwd=workspace, env=config, capture_output=True,
+                text=True, timeout=20, creationflags=creation_flags,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            return completed.stdout
+
+        def request(path, body=None):
+            headers = {"Content-Type": "application/json"} if body is not None else {}
+            req = urllib.request.Request(base_url + path, data=body, headers=headers)
+            with opener.open(req, timeout=5) as response:
+                return response.status, json.load(response)
+
+        def stop_cloud(process):
+            if process.poll() is None:
+                stopped_connections.update(ai_connections)
+                process.terminate()
+                process.wait(timeout=10)
+
+        def start_cloud(name):
+            log_path = workspace / name
+            log = self.enterContext(log_path.open("wb"))
+            process = subprocess.Popen(
+                [cloud_exe], cwd=workspace, env=config, stdin=subprocess.DEVNULL,
+                stdout=log, stderr=subprocess.STDOUT, creationflags=creation_flags,
+            )
+            self.addCleanup(stop_cloud, process)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    self.fail("cloud exited: " + log_path.read_text(errors="replace"))
+                try:
+                    status, payload = request("/health/ready")
+                    self.assertEqual((status, payload), (200, {"status": "ready"}))
+                    return process
+                except urllib.error.URLError:
+                    time.sleep(0.05)
+            self.fail("cloud did not become ready: " + log_path.read_text(errors="replace"))
+
+        def snapshot():
+            return {
+                name: request(path)[1]
+                for name, path in (
+                    ("samples", "/api/v1/samples"),
+                    ("diagnoses", "/api/v1/diagnoses"),
+                    ("alerts", "/api/v1/alerts?include_acked=1"),
+                )
+            }
+
+        offline_output = run_edge()
+        self.assertIn("offline cached batch samples=1", offline_output)
+        self.assertIn("diagnose failed: cloud unavailable", offline_output)
+        pending = [line.split(b"\t", 1) for line in cache.read_bytes().splitlines()]
+        self.assertEqual([route for route, _ in pending], [b"/api/v1/samples/batch", b"/api/v1/diagnose"])
+        for _, body in pending:
+            self.assertLessEqual(len(body), 128 * 1024)
+            json.loads(body)
+        cached_sample = json.loads(pending[0][1])[0]
+        cached_diagnosis = json.loads(pending[1][1])
+        self.assertEqual(len(cached_diagnosis["values"]), 1024)
+        self.assertEqual(ai_calls, [])
+
+        reservation.close()
+        cloud = start_cloud("cloud-first.log")
+        replay_output = run_edge()
+        self.assertIn("replayed 2 cached samples", replay_output)
+        self.assertIn("diagnose sent: 1024 points", replay_output)
+        self.assertFalse(cache.exists(), "successful replay left the outbox behind")
+        saved = snapshot()
+        self.assertEqual(len(saved["samples"]), 2)
+        self.assertEqual(len(saved["diagnoses"]), 2)
+        self.assertEqual(len(saved["alerts"]), 2)
+        self.assertIn(cached_sample["event_id"], {item["event_id"] for item in saved["samples"]})
+        self.assertIn(cached_diagnosis["event_id"], {item["event_id"] for item in saved["diagnoses"]})
+        self.assertEqual(ai_calls, ["/spectrum", "/spectrum"])
+        for result in saved["diagnoses"]:
+            self.assertEqual(result["fault"], "bearing_wear")
+            self.assertAlmostEqual(result["dominant_hz"], 120, delta=2)
+            self.assertTrue(math.isfinite(result["peak_amplitude"]))
+            self.assertGreater(result["peak_amplitude"], 1e199)
+        alert_id = saved["alerts"][0]["id"]
+        self.assertEqual(request("/api/v1/alerts/%s/ack" % alert_id, b"")[0], 200)
+        saved = snapshot()
+        self.assertTrue(next(item for item in saved["alerts"] if item["id"] == alert_id)["acked"])
+        stop_cloud(cloud)
+        start_cloud("cloud-restored.log")
+        self.assertEqual(snapshot(), saved)
+        for route, body in pending:
+            status, response = request(route.decode("ascii"), body)
+            self.assertEqual(status, 200)
+            if route == b"/api/v1/samples/batch":
+                self.assertEqual(response["stored"], 0)
+                self.assertEqual(response["duplicates"], 1)
+                self.assertEqual(response["alerts"], [])
+            else:
+                self.assertTrue(response["duplicate"])
+                self.assertIsNone(response["alert"])
+                self.assertEqual(response["diagnosis"]["event_id"], cached_diagnosis["event_id"])
+        self.assertEqual(snapshot(), saved)
+        self.assertEqual(ai_calls, ["/spectrum", "/spectrum"], "duplicate diagnosis reached AI after restart")
+
+
+if __name__ == "__main__":
+    unittest.main()
