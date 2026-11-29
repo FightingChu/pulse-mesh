@@ -54,6 +54,8 @@ firmware 构建后产物为 `build/pulse_firmware.exe`，直接跑会输出 JSON
 
 同一回归还直接向 Go 诊断入口发送 Nyquist 频点波形，覆盖小数采样率在 Python 两位小数报告中的向上/向下舍入和精确边界，并验证 Go 接受合法结果、重复请求复用结果且不再调用 AI。
 
+混合普通频点与 Nyquist 分量的波形用于检查频带能量权重及告警链路：高频能量占比在阈值以下时只保存 normal 诊断，超过阈值时生成 bearing_wear 严重告警，并核对保存的诊断字段与响应一致。
+
 先使用已安装工具构建，Go 与 Python 不在 PATH 时替换为实际绝对路径。Rust 必须从现有 ASCII junction 的 `edge` 目录构建，以使用该目录的 GNU 工具链覆盖；仅传 `--manifest-path` 不会切换当前目录的工具链。
 
 ```powershell

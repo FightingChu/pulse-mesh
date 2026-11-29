@@ -198,6 +198,35 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(len(ai_calls), previous_calls + 1)
                 self.assertEqual(len(snapshot()["diagnoses"]), previous_count + 1)
 
+        for amplitude, fault in ((0.36, "normal"), (0.45, "bearing_wear")):
+            with self.subTest(nyquist_amplitude=amplitude):
+                event_id = "mixed-%s" % amplitude
+                values = [math.sin(2 * math.pi * 64 * i / 1024) + amplitude * (-1)**i for i in range(1024)]
+                payload = json.dumps({
+                    "device_id": "mixed-motor", "event_id": event_id,
+                    "values": values, "sample_rate_hz": 512, "rotation_hz": 0,
+                }).encode()
+                previous = snapshot()
+                previous_calls = len(ai_calls)
+                status, response = request("/api/v1/diagnose", payload)
+                self.assertEqual(status, 200)
+                result = response["diagnosis"]
+                self.assertEqual(result["fault"], fault)
+                self.assertEqual(result["dominant_hz"], 32.0)
+                self.assertEqual(result["peak_amplitude"], 1.0)
+                self.assertAlmostEqual(result["high_band"], 2 * amplitude**2 / (1 + 2 * amplitude**2), delta=0.0001)
+                self.assertEqual(len(ai_calls), previous_calls + 1)
+                if fault == "normal":
+                    self.assertIsNone(response["alert"])
+                else:
+                    self.assertEqual(response["alert"]["event_id"], event_id)
+                    self.assertEqual(response["alert"]["level"], "critical")
+                    self.assertEqual(response["alert"]["metric"], "fault:bearing_wear")
+                current = snapshot()
+                self.assertEqual(len(current["diagnoses"]), len(previous["diagnoses"]) + 1)
+                self.assertEqual(next(item for item in current["diagnoses"] if item["event_id"] == event_id), result)
+                self.assertEqual(len(current["alerts"]), len(previous["alerts"]) + (fault != "normal"))
+
 
 if __name__ == "__main__":
     unittest.main()
