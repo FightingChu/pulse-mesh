@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"pulse-mesh/cloud/internal/journal"
 )
@@ -70,6 +71,9 @@ func (s *Store) load(file *os.File) error {
 	for scanner.Scan() {
 		if len(scanner.Bytes()) == 0 {
 			continue
+		}
+		if !utf8.Valid(scanner.Bytes()) {
+			return fmt.Errorf("decode sample store: record must be valid UTF-8")
 		}
 		var sample *Sample
 		if err := json.Unmarshal(scanner.Bytes(), &sample); err != nil {

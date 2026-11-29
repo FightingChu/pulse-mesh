@@ -122,3 +122,27 @@ func TestRepairPreservesSingleCompleteRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestRepairTruncatesIncompleteUTF8TailAfterSavedRecord(t *testing.T) {
+	const saved = "{\"event_id\":\"saved\"}\n"
+	for _, tail := range []string{"{\"device_id\":\"\xe7", "{\"device_id\":\"\xff\""} {
+		t.Run(fmt.Sprintf("%x", tail), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "incomplete.jsonl")
+			if err := os.WriteFile(path, []byte(saved+tail), 0600); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.OpenFile(path, os.O_RDWR, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if repaired, err := journal.RepairIncompleteTail(file); !repaired || err != nil {
+				t.Fatalf("incomplete tail repair=%v error=%v", repaired, err)
+			}
+			content, err := os.ReadFile(path)
+			if err != nil || string(content) != saved {
+				t.Fatalf("saved record changed: %q error=%v", content, err)
+			}
+		})
+	}
+}

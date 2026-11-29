@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"unicode/utf8"
 )
 
 const scanChunk = 4096
@@ -75,6 +76,9 @@ func repairTailRecord(file *os.File, start, size int64) (bool, error) {
 			return false, err
 		}
 		if json.Valid(bytes.TrimSpace(tail)) {
+			if !utf8.Valid(tail) {
+				return false, fmt.Errorf("journal tail must be valid UTF-8")
+			}
 			if _, err := file.Seek(0, io.SeekEnd); err != nil {
 				return false, err
 			}
