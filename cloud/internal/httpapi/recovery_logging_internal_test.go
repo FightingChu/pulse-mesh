@@ -11,11 +11,12 @@ import (
 )
 
 func TestRecoveryReplacesUncommittedBodyHeaders(t *testing.T) {
-	for _, headers := range []struct{ length, encoding string }{
-		{"0", ""}, {"1", ""}, {"128", ""}, {"", "gzip"}, {"128", "gzip"},
+	for _, headers := range []struct{ length, encoding, transfer string }{
+		{"0", "", ""}, {"1", "", ""}, {"128", "", ""}, {"", "gzip", ""}, {"128", "gzip", ""},
+		{"", "", "gzip"}, {"128", "gzip", "gzip"}, {"", "", "chunked"}, {"", "", "identity"},
 	} {
 		for _, informational := range []bool{false, true} {
-			t.Run(fmt.Sprintf("length=%s/encoding=%s/informational=%v", headers.length, headers.encoding, informational), func(t *testing.T) {
+			t.Run(fmt.Sprintf("length=%s/encoding=%s/transfer=%s/informational=%v", headers.length, headers.encoding, headers.transfer, informational), func(t *testing.T) {
 				metrics := NewMetrics()
 				completed := make(chan struct{})
 				handler := withLogging(metrics, withCORS(withRecovery(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -25,6 +26,9 @@ func TestRecoveryReplacesUncommittedBodyHeaders(t *testing.T) {
 					}
 					if headers.encoding != "" {
 						writer.Header().Set("Content-Encoding", headers.encoding)
+					}
+					if headers.transfer != "" {
+						writer.Header().Set("Transfer-Encoding", headers.transfer)
 					}
 					if informational {
 						writer.WriteHeader(http.StatusEarlyHints)

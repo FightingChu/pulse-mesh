@@ -281,6 +281,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 46. 2026-12-01 接续阶段修复日志尾行恢复对空白校验不一致的问题：真实临时日志复现完整 JSON 外的垂直制表符、换页符、不换行空格或 em space 被 TrimSpace 忽略，恢复先补换行、加载随后报错，失败时仍改变原文件。共用 repairTailRecord 在补换行前校验原始 JSON，非法首尾空白直接报错并保留字节；不把这类完整记录截断。回归覆盖三类存储、首尾位置、重复打开，合法回车/空格/制表符及字符串内部 Unicode 空白继续恢复。实际通过 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz。其他语言、跨语言链路及部署本轮未重跑；残缺尾行既有恢复规则未改。
 
+47. 2026-12-01 接续阶段修复 panic 恢复沿用 Transfer-Encoding 的问题：真实 HTTP 客户端及现有恢复链路回归复现遗留 gzip 传输编码与 Go 自动追加的 chunked 组合令客户端拒绝响应，无法读取 JSON 500。withRecovery 在未提交最终响应时一并清除 Transfer-Encoding，由 net/http 重新生成正文分帧；扩展现有回归覆盖 gzip、chunked、identity 和 103 临时响应，原 Content-Length/Content-Encoding、CORS、指标及已提交响应中止检查继续保留。实际通过 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz。此触发由测试处理器注入，现有业务处理器未主动设置该头；其他语言、跨语言链路及部署本轮未重跑。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。

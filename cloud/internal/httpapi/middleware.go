@@ -173,6 +173,7 @@ func withRecovery(next http.Handler) http.Handler {
 				}
 				w.Header().Del("Content-Length")
 				w.Header().Del("Content-Encoding")
+				w.Header().Del("Transfer-Encoding")
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 			}
 		}()
