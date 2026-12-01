@@ -91,6 +91,9 @@ func repairTailRecord(file *os.File, start, size int64) (bool, error) {
 			if !utf8.Valid(tail) {
 				return false, fmt.Errorf("journal tail must be valid UTF-8")
 			}
+			if !json.Valid(tail) {
+				return false, fmt.Errorf("journal tail contains non-JSON whitespace")
+			}
 			if _, err := file.Seek(0, io.SeekEnd); err != nil {
 				return false, err
 			}

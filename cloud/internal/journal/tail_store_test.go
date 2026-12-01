@@ -195,6 +195,60 @@ func TestStoresRejectNullRecordsWithoutChangingJournal(t *testing.T) {
 	}
 }
 
+func TestStoresPreserveCompleteTailWithNonJSONWhitespace(t *testing.T) {
+	for _, scenario := range []struct {
+		name, record string
+		open         func(string) error
+	}{
+		{"samples", `{"device_id":"motor-01","event_id":"saved","metric":"v","value":1}`, func(path string) error {
+			store, err := ingest.OpenStore(path)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+		{"diagnoses", `{"device_id":"motor-01","event_id":"saved","fault":"normal"}`, func(path string) error {
+			store, err := diagnose.OpenStore(path, 10)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+		{"alerts", `{"type":"create","alert":{"id":"alert-1","device_id":"motor-01"}}`, func(path string) error {
+			store, err := alerts.OpenStore(path, time.Minute)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+	} {
+		for _, whitespace := range []string{"\v", "\f", "\u00a0", "\u2003"} {
+			for _, leading := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/space=%x/leading=%v", scenario.name, whitespace, leading), func(t *testing.T) {
+					tail := scenario.record + whitespace
+					if leading {
+						tail = whitespace + scenario.record
+					}
+					original := []byte(scenario.record + "\n" + tail)
+					path := filepath.Join(t.TempDir(), scenario.name+".jsonl")
+					if err := os.WriteFile(path, original, 0600); err != nil {
+						t.Fatal(err)
+					}
+					for attempt := 0; attempt < 2; attempt++ {
+						if err := scenario.open(path); err == nil {
+							t.Fatal("invalid whitespace was accepted or its complete record was discarded")
+						}
+						content, err := os.ReadFile(path)
+						if err != nil || !bytes.Equal(content, original) {
+							t.Fatalf("rejected tail changed on attempt %d: got=%q want=%q err=%v", attempt, content, original, err)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 func omitFinalDelimiter(t *testing.T, path string) {
 	t.Helper()
 	content, err := os.ReadFile(path)

@@ -76,6 +76,8 @@ func TestRepairPreservesSingleCompleteRecord(t *testing.T) {
 		"object":          `{"event_id":"first","value":1}`,
 		"escaped newline": `{"event_id":"first","message":"line\nnext"}`,
 		"whitespace":      " \t{\"event_id\":\"first\"} \t",
+		"carriage return": "\r \t{\"event_id\":\"first\"}\t \r",
+		"Unicode string":  "{\"event_id\":\"电机\u00a0\u2003\"}",
 		"multiple blocks": `{"payload":"` + strings.Repeat("x", 9000) + `"}`,
 	}
 	for name, record := range cases {
