@@ -435,17 +435,12 @@ pub fn flush_cache(addr: &str, path: &Path) -> usize {
             Err(_) => return 0,
         }
     };
-    let lines: Vec<&str> = pending.lines().collect();
-    if lines.is_empty() {
-        remove_unchanged_cache(path, &pending);
-        return 0;
-    }
     let mut sent = 0;
-    for line in &lines {
+    for line in pending.lines() {
         let (route, body) = if line.trim_start_matches([' ', '\t', '\r']).starts_with('{') {
-            (SAMPLE_PATH, *line)
+            (SAMPLE_PATH, line)
         } else {
-            line.split_once('\t').unwrap_or((SAMPLE_PATH, *line))
+            line.split_once('\t').unwrap_or((SAMPLE_PATH, line))
         };
         if body.len() > MAX_RECORD_BYTES
             || (route != SAMPLE_PATH && route != BATCH_PATH && route != DIAGNOSE_PATH)
@@ -457,9 +452,7 @@ pub fn flush_cache(addr: &str, path: &Path) -> usize {
         }
         sent += 1;
     }
-    if sent == lines.len() && sent > 0 {
-        remove_unchanged_cache(path, &pending);
-    }
+    remove_unchanged_cache(path, &pending);
     sent
 }
 
