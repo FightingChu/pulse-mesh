@@ -283,6 +283,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Git log failed; stop' }
 
 47. 2026-12-01 接续阶段修复 panic 恢复沿用 Transfer-Encoding 的问题：真实 HTTP 客户端及现有恢复链路回归复现遗留 gzip 传输编码与 Go 自动追加的 chunked 组合令客户端拒绝响应，无法读取 JSON 500。withRecovery 在未提交最终响应时一并清除 Transfer-Encoding，由 net/http 重新生成正文分帧；扩展现有回归覆盖 gzip、chunked、identity 和 103 临时响应，原 Content-Length/Content-Encoding、CORS、指标及已提交响应中止检查继续保留。实际通过 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz。此触发由测试处理器注入，现有业务处理器未主动设置该头；其他语言、跨语言链路及部署本轮未重跑。
 
+48. 2026-12-01 接续阶段补齐告警确认的容量失败回归：将测试告警日志扩至上限，通过 HTTP handler 验证确认连续返回 507 时告警仍在待处理列表、Acked/AckedAt 不变，容量拒绝不增加磁盘写失败计数。移除测试填充后在同一引擎重试，只追加一条确认记录；重复确认和重新打开日志后均保留同一确认时间、隐藏已确认项且日志字节不变。现有业务实现无需修改；实际通过 Go 格式、vet、全量、race 与 CI 三项 10 秒 fuzz。本测试模拟容量限制，未验证真实磁盘耗尽、Flutter 页面或完整跨语言链路。GitHub 超时后本次按用户直接授权重试成功，双端核对通过，pulsemesh 已通过应用工具恢复 ACTIVE、每 10 分钟接续当前聊天。
+
 ## 9. 可粘贴到新窗口的开场指令
 
 > 请阅读 `E:\项目开发\pulse-mesh\docs\HANDOFF.md`，接手 PulseMesh 工业巡检项目。继续按文档中的既有授权与约束开发：每个阶段精确提交并正常同步 GitHub/Gitee，只使用已安装工具，不安装 Flutter/Android/Docker 等环境；缺环境的代码明确标记未验证。先检查实际仓库和远端状态，保留我的远端 README 赞助说明及其他改动，不重复提交已完成阶段。先核对 pulsemesh 自动化的实际状态和目标聊天，避免两个窗口并行修改仓库。任何 Git 步骤失败立即报告，不能自动重试或强推。
