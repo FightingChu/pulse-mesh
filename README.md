@@ -44,39 +44,9 @@ This project is sponsored by the [ApophisCode](https://www.apophiscode.com) Seed
 
 ## 跑起来
 
-云端：
-```
-cd cloud
-go run ./cmd/api
-curl http://127.0.0.1:8080/health
-curl -X POST http://127.0.0.1:8080/api/v1/samples -H "Content-Type: application/json" -d "{\"device_id\":\"motor-01\",\"metric\":\"vibration_rms\",\"value\":4.8,\"level\":\"critical\"}"
-```
+Windows 本机演示见 [开发环境：本机演示](docs/dev-setup.md#本机演示powershell)。按独立终端启动 Python AI 和 Go 云端，再运行完整的 PowerShell 请求示例：生成 1024 个真实数值采样点、提交样本与诊断、查询记录并按返回 ID 确认告警。无需硬件或 Flutter，数据保存在独立的本机演示目录。
 
-AI：
-```
-cd ai
-py app/main.py
-curl http://127.0.0.1:8000/health
-```
-
-频谱诊断：
-```
-curl -X POST http://127.0.0.1:8000/spectrum -H "Content-Type: application/json" \
-  -d '{"device_id":"motor-01","values":[1024 个采样点],"sample_rate_hz":1000,"rotation_hz":25}'
-```
-
-告警：
-```
-curl "http://127.0.0.1:8080/api/v1/alerts?device=motor-01"
-curl -X POST http://127.0.0.1:8080/api/v1/alerts/alert-1/ack
-```
-
-云端诊断（转发 AI 并自动告警）：
-```
-curl -X POST http://127.0.0.1:8080/api/v1/diagnose -H "Content-Type: application/json" \
-  -d '{"device_id":"motor-01","values":[1024 个采样点],"sample_rate_hz":1000,"rotation_hz":25}'
-curl "http://127.0.0.1:8080/api/v1/diagnoses?device=motor-01"
-```
+该说明提供本机已安装工具的绝对路径，避开不可用的 `py` launcher 和未加入 PATH 的 Cargo；其他机器按实际安装位置修改路径。Rust 网关的启动与离线重放步骤也在同一节。
 
 本机基础检查（依赖 `py` launcher）：
 ```
@@ -90,15 +60,6 @@ pwsh tools/verify.ps1
 cd cloud
 go run ./cmd/simulator -ticks 30 -interval 500ms
 ```
-
-本机链路（分别在独立终端启动，Python 不在 PATH 时使用实际解释器路径）：
-```
-cd ai; python app/main.py            # 终端 A
-cd cloud; go run ./cmd/api            # 终端 B
-cd edge; cargo run                   # 终端 C，输出 forwarded batch samples=... 和 diagnose sent: ...
-curl "http://127.0.0.1:8080/api/v1/samples?device=motor-01"
-```
-停掉云端再 `cargo run`，数据落 `cache.jsonl`；云端恢复后下次启动先回放再发新数据。
 
 ## 判据
 

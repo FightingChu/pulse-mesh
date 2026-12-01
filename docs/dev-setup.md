@@ -48,6 +48,83 @@ cd firmware; cmake -S . -B build -G "MinGW Makefiles"; cmake --build build
 
 firmware 构建后产物为 `build/pulse_firmware.exe`，直接跑会输出 JSON 行，第 43 行是 critical 尖峰。
 
+## 本机演示（PowerShell）
+
+以下路径对应本机已安装工具，其他机器先改为实际路径；不用安装新依赖。先确认 8000、8080 端口空闲，再分别打开终端 A、B、C。AI 当前监听所有网卡的 8000 端口，演示时使用可信本机环境；Go 显式只监听回环地址。两个服务都在前台运行，按 Ctrl+C 停止，演示日志保留在 `$env:LOCALAPPDATA\PulseMesh\demo-data`，下次启动恢复；不要让第二个云端进程共用该目录。
+
+终端 A：启动 AI，保持终端运行。
+
+```powershell
+$repo = 'E:\项目开发\pulse-mesh'
+$python = 'D:\python\uv-python\cpython-3.14.7-windows-x86_64-none\python.exe'
+Set-Location (Join-Path $repo 'ai')
+& $python app/main.py
+```
+
+终端 B：启动有持久化的云端，保持终端运行。
+
+```powershell
+$repo = 'E:\项目开发\pulse-mesh'
+$go = 'D:\go\bin\go.exe'
+$env:PULSE_ADDR = '127.0.0.1:8080'
+$env:PULSE_AI_URL = 'http://127.0.0.1:8000'
+$env:PULSE_DATA_DIR = Join-Path $env:LOCALAPPDATA 'PulseMesh\demo-data'
+Set-Location (Join-Path $repo 'cloud')
+& $go run ./cmd/api
+```
+
+终端 C：检查就绪状态，提交一个严重样本及 120 Hz 波形。每次运行使用新的设备和事件标识，便于查看本次数据。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$base = 'http://127.0.0.1:8080'
+Invoke-RestMethod 'http://127.0.0.1:8000/health'
+Invoke-RestMethod "$base/health/ready"
+$event = [guid]::NewGuid().ToString('N')
+$device = 'demo-' + $event
+$sampleBody = @{
+    event_id = "$event-sample"
+    device_id = $device
+    metric = 'vibration_rms'
+    value = 4.8
+    level = 'critical'
+    temp_c = 55.0
+} | ConvertTo-Json -Compress
+$sample = Invoke-RestMethod "$base/api/v1/samples" -Method Post -ContentType 'application/json' -Body $sampleBody
+$values = @(0..1023 | ForEach-Object { 0.6 * [Math]::Sin(2 * [Math]::PI * 120 * $_ / 1000) })
+$diagnosisBody = @{
+    event_id = "$event-spectrum"
+    device_id = $device
+    values = $values
+    sample_rate_hz = 1000
+    rotation_hz = 0
+} | ConvertTo-Json -Depth 3 -Compress
+$diagnosis = Invoke-RestMethod "$base/api/v1/diagnose" -Method Post -ContentType 'application/json' -Body $diagnosisBody
+$diagnosis.diagnosis
+Invoke-RestMethod "$base/api/v1/samples?device=$device"
+Invoke-RestMethod "$base/api/v1/diagnoses?device=$device"
+Invoke-RestMethod "$base/api/v1/alerts?device=$device"
+Invoke-RestMethod "$base/api/v1/alerts/$($sample.alert.id)/ack" -Method Post
+Invoke-RestMethod "$base/api/v1/alerts?device=$device&include_acked=1"
+```
+
+预期健康检查返回 `ok` / `ready`；诊断为 `bearing_wear`，主频接近 120 Hz；样本和诊断各生成一条严重告警。确认后，样本告警的 `acked` 为 `true`，诊断告警仍待处理。重发同一 `$sampleBody` 或 `$diagnosisBody` 会复用已保存事件。
+
+如需运行 Rust 网关，在终端 C 使用现有 ASCII junction；该网关自行生成模拟数据，尚未从 C++ 模拟器或真实采样板读取数据。
+
+```powershell
+Set-Location 'C:\pulse-mesh-link\edge'
+$env:CARGO_TARGET_DIR = 'C:\pulse-mesh-target'
+$env:CARGO_NET_OFFLINE = 'true'
+$env:PULSE_CLOUD_ADDR = '127.0.0.1:8080'
+$env:PULSE_CACHE_PATH = Join-Path $env:LOCALAPPDATA 'PulseMesh\demo-cache.jsonl'
+New-Item -ItemType Directory -Path (Split-Path $env:PULSE_CACHE_PATH) -Force | Out-Null
+& 'C:\Users\ChuSi\.cargo\bin\cargo.exe' run
+if ($LASTEXITCODE -ne 0) { throw 'Rust gateway failed' }
+```
+
+云端在线时输出 `forwarded batch samples=...` 和 `diagnose sent: 1024 points`。停掉终端 B 的云端后再运行网关，会写入演示缓存；重启云端后再次运行网关，先回放缓存再发送新数据。服务启动失败时先查看对应终端报错，不要删除原日志或缓存来绕过错误。
+
 ## 跨语言链路回归
 
 `tools/test_pipeline.py` 使用实际 Rust 网关、Go 云端可执行程序和 Python AI HTTP 服务，验证 `1e200` 幅值波形的离线缓存、上线重放、诊断告警、告警确认、云端重启恢复和重复事件去重。服务只绑定本机临时端口，缓存与日志使用临时目录；缺少可执行程序或链路失败会直接报错，不跳过验证。Windows 上测试强制终止自己的云端子进程后重启，覆盖同步日志恢复，不代表优雅退出或部署验证。
