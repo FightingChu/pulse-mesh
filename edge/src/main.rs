@@ -29,6 +29,11 @@ fn main() {
     if replayed > 0 {
         println!("cache replay: acknowledged requests={replayed}");
     }
+    match cache.try_exists() {
+        Ok(true) => eprintln!("cache replay: cache remains at {}", cache.display()),
+        Ok(false) => (),
+        Err(err) => eprintln!("cache replay: cannot check {}: {err}", cache.display()),
+    }
 
     let mut samples = Vec::with_capacity(config.sample_count);
     for tick in 0..config.sample_count {

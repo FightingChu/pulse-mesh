@@ -125,6 +125,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Rust gateway failed' }
 
 云端确认接收时，网关输出 `forwarded batch samples=...` 和 `diagnose sent: 1024 points`。停掉终端 B 的云端后再运行网关，`cached for retry: batch samples=...` 和 `cached for retry: diagnosis points=1024` 表示对应请求已写入演示缓存。重启云端后再次运行网关，先重放缓存再发送新数据。`cache replay: acknowledged requests=...` 是本次重放获确认的请求数，一批样本和一次诊断各计一个请求。如果重放中途失败，下次仍会从缓存首条重试。服务启动失败时先查看对应终端报错，不要删除原日志或缓存来绕过错误。
 
+重放结束时，如果缓存文件仍然存在，网关会在标准错误输出 `cache replay: cache remains at <路径>`。即使本轮新采样已发送成功，也可按该路径找到旧缓存。此提示表示文件仍在磁盘上，不能据此推断还有多少请求待确认。
+
 ## 跨语言链路回归
 
 `tools/test_pipeline.py` 使用实际 Rust 网关、Go 云端可执行程序和 Python AI HTTP 服务，验证 `1e200` 幅值波形的离线缓存、上线重放、诊断告警、告警确认、云端重启恢复和重复事件去重。服务只绑定本机临时端口，缓存与日志使用临时目录；缺少可执行程序或链路失败会直接报错，不跳过验证。Windows 上测试强制终止自己的云端子进程后重启，覆盖同步日志恢复，不代表优雅退出或部署验证。

@@ -77,10 +77,10 @@ class PipelineTest(unittest.TestCase):
         def run_edge():
             completed = subprocess.run(
                 [edge_exe], cwd=workspace, env=config, capture_output=True,
-                text=True, timeout=20, creationflags=creation_flags,
+                encoding="utf-8", timeout=20, creationflags=creation_flags,
             )
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-            return completed.stdout
+            return completed
 
         def request(path, body=None):
             headers = {"Content-Type": "application/json"} if body is not None else {}
@@ -124,9 +124,11 @@ class PipelineTest(unittest.TestCase):
                 )
             }
 
-        offline_output = run_edge()
-        self.assertIn("cached for retry: batch samples=1", offline_output.splitlines())
-        self.assertIn("cached for retry: diagnosis points=1024", offline_output.splitlines())
+        offline_run = run_edge()
+        self.assertIn("cached for retry: batch samples=1", offline_run.stdout.splitlines())
+        self.assertIn("cached for retry: diagnosis points=1024", offline_run.stdout.splitlines())
+        retained_notice = "cache replay: cache remains at " + str(cache)
+        self.assertNotIn(retained_notice, offline_run.stderr.splitlines())
         pending = [line.split(b"\t", 1) for line in cache.read_bytes().splitlines()]
         self.assertEqual([route for route, _ in pending], [b"/api/v1/samples/batch", b"/api/v1/diagnose"])
         for _, body in pending:
@@ -146,10 +148,11 @@ class PipelineTest(unittest.TestCase):
 
         reservation.close()
         cloud = start_cloud("cloud-first.log")
-        replay_output = run_edge()
-        self.assertIn("cache replay: acknowledged requests=3", replay_output.splitlines())
-        self.assertIn("diagnose sent: 1024 points", replay_output)
+        replay_run = run_edge()
+        self.assertIn("cache replay: acknowledged requests=3", replay_run.stdout.splitlines())
+        self.assertIn("diagnose sent: 1024 points", replay_run.stdout)
         self.assertFalse(cache.exists(), "successful replay left the outbox behind")
+        self.assertNotIn(retained_notice, replay_run.stderr.splitlines())
         saved = snapshot()
         self.assertEqual(len(saved["samples"]), 3)
         self.assertEqual(len(saved["diagnoses"]), 2)
@@ -266,6 +269,15 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(len(current["diagnoses"]), len(previous["diagnoses"]) + 1)
                 self.assertEqual(next(item for item in current["diagnoses"] if item["event_id"] == event_id), result)
                 self.assertEqual(len(current["alerts"]), len(previous["alerts"]) + (fault != "normal"))
+
+        # The cloud rejects this old sample (missing metric) while accepting live requests.
+        rejected = b'/api/v1/samples\t{"device_id":"old-motor","event_id":"pending","value":1}\n'
+        cache.write_bytes(rejected)
+        retained_run = run_edge()
+        self.assertIn("forwarded batch samples=1", retained_run.stdout.splitlines())
+        self.assertIn("diagnose sent: 1024 points", retained_run.stdout.splitlines())
+        self.assertEqual(cache.read_bytes(), rejected)
+        self.assertIn(retained_notice, retained_run.stderr.splitlines())
 
 
 if __name__ == "__main__":
