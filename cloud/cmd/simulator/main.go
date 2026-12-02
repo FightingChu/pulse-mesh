@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -67,6 +68,7 @@ func main() {
 	interval := flag.Duration("interval", 500*time.Millisecond, "delay between samples")
 	flag.Parse()
 
+	samplesURL := strings.TrimRight(*target, "/") + "/api/v1/samples"
 	client := &http.Client{Timeout: 3 * time.Second}
 	for tick := 0; tick < *ticks; tick++ {
 		if tick > 0 {
@@ -77,7 +79,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("marshal: %v", err)
 		}
-		resp, err := client.Post(*target+"/api/v1/samples", "application/json", bytes.NewReader(body))
+		resp, err := client.Post(samplesURL, "application/json", bytes.NewReader(body))
 		if err != nil {
 			fmt.Printf("tick=%d value=%.2f level=%s cloud=down (%v)\n", tick, s.Value, s.Level, err)
 		} else {
