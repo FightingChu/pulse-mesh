@@ -69,6 +69,9 @@ func main() {
 
 	client := &http.Client{Timeout: 3 * time.Second}
 	for tick := 0; tick < *ticks; tick++ {
+		if tick > 0 {
+			time.Sleep(*interval)
+		}
 		s := reading(tick)
 		body, err := json.Marshal(s)
 		if err != nil {
@@ -81,6 +84,5 @@ func main() {
 			resp.Body.Close()
 			fmt.Printf("tick=%d value=%.2f level=%s cloud=%d\n", tick, s.Value, s.Level, resp.StatusCode)
 		}
-		time.Sleep(*interval)
 	}
 }
