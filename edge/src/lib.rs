@@ -285,14 +285,22 @@ pub fn waveform(
     {
         return Vec::new();
     }
-    let two_pi = std::f64::consts::TAU;
-    let rotation_step = two_pi * (rotation_hz / sample_rate_hz);
-    let bearing_step = two_pi * (120.0 / sample_rate_hz);
+    // A zero-phase sine sampled every half or whole turn is zero at every sample.
+    let sine_step = |turns: f64| {
+        if turns == 0.5 || turns == 1.0 {
+            0.0
+        } else {
+            std::f64::consts::TAU * turns
+        }
+    };
+    let rotation_turns = rotation_hz / sample_rate_hz;
+    let rotation_step = sine_step(rotation_turns);
+    let harmonic_step = sine_step(2.0 * rotation_turns);
+    let bearing_step = sine_step(120.0 / sample_rate_hz);
     (0..n)
         .map(|index| {
-            let phase = rotation_step * index as f64;
-            let fundamental = phase.sin();
-            let harmonic = 0.15 * (2.0 * phase).sin();
+            let fundamental = (rotation_step * index as f64).sin();
+            let harmonic = 0.15 * (harmonic_step * index as f64).sin();
             let bearing = bearing_amplitude * (bearing_step * index as f64).sin();
             fundamental + harmonic + bearing
         })

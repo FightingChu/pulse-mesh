@@ -34,7 +34,7 @@ GET /api/v1/alerts?device=motor-01&include_acked=1 查询，POST /api/v1/alerts/
 
 网关（Rust）默认生成 1 kHz、1024 点波形，发到云端 POST /api/v1/diagnose，云端转发给 AI 的 POST /spectrum，拿回主频、频带能量和故障类型，落库后按故障等级自动生成告警。
 
-网关设备、每轮遥测条数、遥测间隔、波形采样率和转频分别由 PULSE_EDGE_DEVICE_ID、PULSE_SAMPLE_COUNT、PULSE_SAMPLE_INTERVAL_MS、PULSE_SAMPLE_RATE_HZ、PULSE_ROTATION_HZ 配置。每轮遥测条数为 1-100，默认 10 条、间隔 200 ms；诊断波形固定 1024 点。诊断采样率至少 240 Hz，以捕获 120 Hz 轴承特征，并须满足转频 Nyquist 条件；AI 和云端 API 使用相同下限。
+网关设备、每轮遥测条数、遥测间隔、波形采样率和转频分别由 PULSE_EDGE_DEVICE_ID、PULSE_SAMPLE_COUNT、PULSE_SAMPLE_INTERVAL_MS、PULSE_SAMPLE_RATE_HZ、PULSE_ROTATION_HZ 配置。每轮遥测条数为 1-100，默认 10 条、间隔 200 ms。诊断波形固定 1024 点。网关、AI 和云端 API 均要求采样率至少为 240 Hz，并满足转频的 Nyquist 条件。Rust 和 C++ 合成器使用零初相正弦波。恰好每半个或一个周期采样时，该分量的采样值均为零。要在模拟波形中观察 120 Hz 轴承分量，采样率须高于 240 Hz。
 
 网关读取环境变量时区分未设置与非法 Unicode：只有未设置时使用缺省值；非法编码返回包含变量名的配置错误，不静默切换云端地址、设备标识或缓存路径。合法 Unicode 缓存路径继续接受，设备 ID 的原 ASCII 限制保持不变。
 

@@ -1,6 +1,19 @@
 use pulse_edge::{diagnose_body, waveform, EdgeConfig};
 
 #[test]
+fn zero_phase_sines_at_nyquist_have_zero_samples() {
+    for (rotation, amplitude, rate) in [(0.0, 1e12, 240.0), (500.0, 0.0, 1000.0)] {
+        assert_eq!(waveform(rotation, amplitude, 1024, rate), vec![0.0; 1024]);
+    }
+    // At a quarter turn per sample the fundamental survives, but its second harmonic vanishes.
+    for (i, v) in waveform(250.0, 0.0, 1024, 1000.0).iter().enumerate() {
+        assert_eq!(*v, (std::f64::consts::FRAC_PI_2 * i as f64).sin());
+    }
+    let near = waveform(0.0, 1.0, 1024, 240.01);
+    assert!(near.iter().any(|v| v.abs() > 0.1));
+}
+
+#[test]
 fn accepted_large_frequencies_produce_finite_waveforms() {
     for rotation in ["1e307", "2e307", "4e307"] {
         let config = EdgeConfig::from_lookup(|key| match key {

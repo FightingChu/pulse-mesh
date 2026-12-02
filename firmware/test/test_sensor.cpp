@@ -242,6 +242,17 @@ int main() {
   }
 
   std::vector<double> synthesized(1024);
+  synthesize_waveform(synthesized.data(), synthesized.size(), 240.0, 0.0, 0.6);
+  const Spectrum at_nyquist = analyze_spectrum(synthesized.data(), synthesized.size(), 240.0);
+  expect_near("zero-phase Nyquist bearing amplitude", at_nyquist.peak_amplitude, 0.0, 0.0);
+  expect_str("zero-phase Nyquist bearing diagnosis", classify_fault(at_nyquist, 0.0), "normal");
+  synthesize_waveform(synthesized.data(), synthesized.size(), 1000.0, 500.0, 0.0);
+  expect_near("zero-phase Nyquist rotation RMS", compute_rms(synthesized.data(), synthesized.size()), 0.0, 0.0);
+  synthesize_waveform(synthesized.data(), synthesized.size(), 240.01, 0.0, 1.0);
+  if (!(compute_rms(synthesized.data(), synthesized.size()) > 0.05)) {
+    std::printf("FAIL below-Nyquist bearing signal was lost\n");
+    failures++;
+  }
   for (double rotation : {1e307, 2e307, 4e307}) {
     synthesize_waveform(synthesized.data(), synthesized.size(), 1e308, rotation, 0.0);
     double maximum_error = 0.0;

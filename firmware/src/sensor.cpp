@@ -295,12 +295,17 @@ void synthesize_waveform(double* out, std::size_t n, double sample_rate_hz,
     if (out != nullptr) std::fill(out, out + n, 0.0);
     return;
   }
-  const double rotation_step = 2.0 * kPi * (rotation_hz / sample_rate_hz);
-  const double bearing_step = 2.0 * kPi * (120.0 / sample_rate_hz);
+  // A zero-phase sine sampled every half or whole turn is zero at every sample.
+  const auto sine_step = [](double turns) {
+    return (turns == 0.5 || turns == 1.0) ? 0.0 : 2.0 * kPi * turns;
+  };
+  const double rotation_turns = rotation_hz / sample_rate_hz;
+  const double rotation_step = sine_step(rotation_turns);
+  const double harmonic_step = sine_step(2.0 * rotation_turns);
+  const double bearing_step = sine_step(120.0 / sample_rate_hz);
   for (std::size_t index = 0; index < n; index++) {
-    const double phase = rotation_step * (double)index;
-    const double fundamental = std::sin(phase);
-    const double harmonic = 0.15 * std::sin(2.0 * phase);
+    const double fundamental = std::sin(rotation_step * (double)index);
+    const double harmonic = 0.15 * std::sin(harmonic_step * (double)index);
     const double bearing =
         bearing_amplitude * std::sin(bearing_step * (double)index);
     out[index] = fundamental + harmonic + bearing;
