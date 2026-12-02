@@ -123,7 +123,7 @@ New-Item -ItemType Directory -Path (Split-Path $env:PULSE_CACHE_PATH) -Force | O
 if ($LASTEXITCODE -ne 0) { throw 'Rust gateway failed' }
 ```
 
-云端在线时输出 `forwarded batch samples=...` 和 `diagnose sent: 1024 points`。停掉终端 B 的云端后再运行网关，会写入演示缓存；重启云端后再次运行网关，先回放缓存再发送新数据。服务启动失败时先查看对应终端报错，不要删除原日志或缓存来绕过错误。
+云端确认接收时，网关输出 `forwarded batch samples=...` 和 `diagnose sent: 1024 points`。停掉终端 B 的云端后再运行网关，`cached for retry: batch samples=...` 和 `cached for retry: diagnosis points=1024` 表示对应请求已写入演示缓存。重启云端后再次运行网关，先重放缓存再发送新数据。`cache replay: acknowledged requests=...` 是本次重放获确认的请求数，一批样本和一次诊断各计一个请求。如果重放中途失败，下次仍会从缓存首条重试。服务启动失败时先查看对应终端报错，不要删除原日志或缓存来绕过错误。
 
 ## 跨语言链路回归
 

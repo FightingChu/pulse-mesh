@@ -27,7 +27,7 @@ fn main() {
 
     let replayed = flush_cache(&config.cloud_addr, cache);
     if replayed > 0 {
-        println!("replayed {} cached samples", replayed);
+        println!("cache replay: acknowledged requests={replayed}");
     }
 
     let mut samples = Vec::with_capacity(config.sample_count);
@@ -55,7 +55,7 @@ fn main() {
         println!("forwarded batch samples={}", samples.len());
     } else {
         append_cache_to(cache, BATCH_PATH, &batch).expect("cache offline sample batch");
-        println!("offline cached batch samples={}", samples.len());
+        println!("cached for retry: batch samples={}", samples.len());
     }
 
     let values = waveform(
@@ -76,7 +76,7 @@ fn main() {
         println!("diagnose sent: {} points", values.len());
     } else {
         append_cache_to(cache, DIAGNOSE_PATH, &body).expect("cache offline diagnosis");
-        println!("diagnose failed: cloud unavailable");
+        println!("cached for retry: diagnosis points={}", values.len());
     }
 }
 

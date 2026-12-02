@@ -125,8 +125,8 @@ class PipelineTest(unittest.TestCase):
             }
 
         offline_output = run_edge()
-        self.assertIn("offline cached batch samples=1", offline_output)
-        self.assertIn("diagnose failed: cloud unavailable", offline_output)
+        self.assertIn("cached for retry: batch samples=1", offline_output.splitlines())
+        self.assertIn("cached for retry: diagnosis points=1024", offline_output.splitlines())
         pending = [line.split(b"\t", 1) for line in cache.read_bytes().splitlines()]
         self.assertEqual([route for route, _ in pending], [b"/api/v1/samples/batch", b"/api/v1/diagnose"])
         for _, body in pending:
@@ -147,7 +147,7 @@ class PipelineTest(unittest.TestCase):
         reservation.close()
         cloud = start_cloud("cloud-first.log")
         replay_output = run_edge()
-        self.assertIn("replayed 3 cached samples", replay_output)
+        self.assertIn("cache replay: acknowledged requests=3", replay_output.splitlines())
         self.assertIn("diagnose sent: 1024 points", replay_output)
         self.assertFalse(cache.exists(), "successful replay left the outbox behind")
         saved = snapshot()
