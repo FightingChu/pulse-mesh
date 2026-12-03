@@ -5,6 +5,13 @@ import unittest
 
 
 class FirmwareOutputTest(unittest.TestCase):
+    def test_closed_output_pipe_reports_failure(self):
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        with os.fdopen(write_fd, 'wb') as output:
+            completed = subprocess.run([os.environ['PULSE_FIRMWARE_EXE']], stdout=output, timeout=10)
+        self.assertNotEqual(completed.returncode, 0, 'simulator reported success with no output reader')
+
     def test_each_reading_has_distinct_event_identity(self):
         executable = os.environ['PULSE_FIRMWARE_EXE']
         previous_events = set()

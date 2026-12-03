@@ -31,8 +31,7 @@ int main() {
     const std::size_t length = serialize_sample_json(
         json_line, sizeof(json_line), event_id, "motor-01", "vibration_rms", rms,
         level_name(level), r.temp_c);
-    if (length == 0) return 1;
-    std::puts(json_line);
+    if (length == 0 || std::puts(json_line) == EOF) return 1;
   }
 
   constexpr std::size_t kN = 1024;
@@ -47,7 +46,6 @@ int main() {
   const std::size_t spectrum_length = serialize_spectrum_json(
       json_line, sizeof(json_line), event_id, "motor-01", s,
       classify_fault(s, kRotation));
-  if (spectrum_length == 0) return 1;
-  std::puts(json_line);
-  return 0;
+  if (spectrum_length == 0 || std::puts(json_line) == EOF) return 1;
+  return std::fflush(stdout) == 0 ? 0 : 1;
 }

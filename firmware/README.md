@@ -39,4 +39,4 @@ $env:PULSE_FIRMWARE_EXE = (Resolve-Path build/pulse_firmware.exe).Path
 python -m unittest discover -s test -p test_output.py -v
 ```
 
-输出回归测试启动模拟器两次，验证 JSON 可解析、每条事件 ID 唯一、不同运行不复用 ID，并检查第 43 条采样仍报告 `critical`。MinGW 中文路径问题的处理见 `../docs/dev-setup.md`。
+主机模拟器将 50 条遥测和 1 条频谱摘要写入标准输出，成功刷新后以 0 退出。管道接收端提前关闭等输出错误会使进程以非零状态退出，采集脚本可据此判断本次输出失败。输出回归覆盖断管退出、JSON 解析、事件 ID 唯一性，以及第 43 条采样的 `critical` 等级。MinGW 中文路径问题的处理见 `../docs/dev-setup.md`。
