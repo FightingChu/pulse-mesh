@@ -1,0 +1,13 @@
+{
+  "title": "基线建档",
+  "area": "采集质量",
+  "purpose": "为后续比较建立可复测的同工况参考。",
+  "report": "daily-range",
+  "points": [
+    "sampling-baseline/selection",
+    "sampling-baseline/period",
+    "sampling-baseline/dispersion",
+    "sampling-baseline/version",
+    "sampling-baseline/accept"
+  ]
+}

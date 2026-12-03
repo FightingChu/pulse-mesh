@@ -1,0 +1,13 @@
+{
+  "title": "压滤机",
+  "area": "工艺设备",
+  "purpose": "结合过滤批次判断设备状态。",
+  "report": "sample-levels",
+  "points": [
+    "filter-press/feed",
+    "filter-press/clarity",
+    "filter-press/plate",
+    "filter-press/closing",
+    "filter-press/cycle"
+  ]
+}

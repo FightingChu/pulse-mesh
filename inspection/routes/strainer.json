@@ -1,0 +1,13 @@
+{
+  "title": "管道过滤器",
+  "area": "流体输送",
+  "purpose": "通过在役压差和切换记录核查滤网负荷。",
+  "report": "metric-range",
+  "points": [
+    "strainer/ports",
+    "strainer/flow",
+    "strainer/changeover",
+    "strainer/cleaning",
+    "strainer/residue"
+  ]
+}

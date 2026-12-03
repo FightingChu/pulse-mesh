@@ -1,0 +1,13 @@
+{
+  "title": "板式换热器",
+  "area": "换热设备",
+  "purpose": "核对两侧压差与端温差。",
+  "report": "temperature-range",
+  "points": [
+    "heat-exchanger/hot",
+    "heat-exchanger/cold",
+    "heat-exchanger/pressure",
+    "heat-exchanger/gasket",
+    "heat-exchanger/fouling"
+  ]
+}

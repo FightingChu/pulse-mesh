@@ -1,0 +1,13 @@
+{
+  "title": "电机轴承",
+  "area": "动力传动",
+  "purpose": "区分驱动端与非驱动端的温升和振动。",
+  "report": "metric-range",
+  "points": [
+    "motor-bearing/drive",
+    "motor-bearing/fan-end",
+    "motor-bearing/load",
+    "motor-bearing/lube",
+    "motor-bearing/sound"
+  ]
+}

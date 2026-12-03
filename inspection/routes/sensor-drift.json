@@ -1,0 +1,13 @@
+{
+  "title": "测点漂移复核",
+  "area": "采集质量",
+  "purpose": "用同工况和参考测点识别长期偏移。",
+  "report": "daily-range",
+  "points": [
+    "sensor-drift/zero",
+    "sensor-drift/reference",
+    "sensor-drift/mounting",
+    "sensor-drift/season",
+    "sensor-drift/calibration"
+  ]
+}

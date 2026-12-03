@@ -1,0 +1,13 @@
+{
+  "title": "齿轮箱",
+  "area": "动力传动",
+  "purpose": "区分箱体、油路和传动链的变化。",
+  "report": "peak-frequency",
+  "points": [
+    "gearbox/oil-level",
+    "gearbox/oil-state",
+    "gearbox/mesh",
+    "gearbox/breather",
+    "gearbox/mount"
+  ]
+}

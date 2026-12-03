@@ -1,0 +1,13 @@
+{
+  "title": "离心风机",
+  "area": "空气系统",
+  "purpose": "关联风路阻力和转子振动。",
+  "report": "peak-amplitude",
+  "points": [
+    "fan/filter",
+    "fan/inlet",
+    "fan/impeller",
+    "fan/housing",
+    "fan/damper"
+  ]
+}

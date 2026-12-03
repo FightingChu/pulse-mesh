@@ -1,0 +1,13 @@
+{
+  "title": "启动观察",
+  "area": "运行工况",
+  "purpose": "区分启动瞬态和稳态采样。",
+  "report": "daily-counts",
+  "points": [
+    "startup-observe/origin",
+    "startup-observe/ramp",
+    "startup-observe/settling",
+    "startup-observe/transient",
+    "startup-observe/release"
+  ]
+}

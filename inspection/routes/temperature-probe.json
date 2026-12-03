@@ -1,0 +1,13 @@
+{
+  "title": "温度探头核验",
+  "area": "采集准备",
+  "purpose": "区分真实温升与探头、测点变化。",
+  "report": "temperature-range",
+  "points": [
+    "temperature-probe/contact",
+    "temperature-probe/reference",
+    "temperature-probe/ambient",
+    "temperature-probe/wire",
+    "temperature-probe/unit"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "title": "冷却塔",
+  "area": "冷却系统",
+  "purpose": "评估风机、水池和换热条件。",
+  "report": "temperature-range",
+  "points": [
+    "cooling-tower/basin",
+    "cooling-tower/fill",
+    "cooling-tower/drift",
+    "cooling-tower/approach",
+    "cooling-tower/fan-speed"
+  ]
+}

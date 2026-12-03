@@ -1,0 +1,13 @@
+{
+  "title": "螺旋输送机",
+  "area": "输送设备",
+  "purpose": "分辨料流变化和轴系负荷异常。",
+  "report": "metric-range",
+  "points": [
+    "screw-conveyor/feed",
+    "screw-conveyor/bearing",
+    "screw-conveyor/seal",
+    "screw-conveyor/speed",
+    "screw-conveyor/end"
+  ]
+}

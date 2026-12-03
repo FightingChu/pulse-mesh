@@ -1,0 +1,13 @@
+{
+  "title": "集中润滑",
+  "area": "润滑系统",
+  "purpose": "按分配支路核实供脂记录。",
+  "report": "sample-last",
+  "points": [
+    "lubrication/pump",
+    "lubrication/level",
+    "lubrication/indicator",
+    "lubrication/line",
+    "lubrication/receipt"
+  ]
+}

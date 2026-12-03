@@ -1,0 +1,13 @@
+{
+  "title": "测点更换交接",
+  "area": "维护验收",
+  "purpose": "核实更换前后身份、单位与数据衔接。",
+  "report": "event-gaps",
+  "points": [
+    "sensor-replacement/serial",
+    "sensor-replacement/orientation",
+    "sensor-replacement/scaling",
+    "sensor-replacement/continuity",
+    "sensor-replacement/acceptance"
+  ]
+}

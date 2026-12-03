@@ -1,0 +1,13 @@
+{
+  "title": "松动线索复核",
+  "area": "诊断复核",
+  "purpose": "结合低频能量与结构侧观测。",
+  "report": "low-band",
+  "points": [
+    "looseness-review/low",
+    "looseness-review/foundation",
+    "looseness-review/frame",
+    "looseness-review/transient",
+    "looseness-review/restart"
+  ]
+}

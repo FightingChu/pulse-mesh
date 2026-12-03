@@ -1,0 +1,13 @@
+{
+  "title": "离线缓存核验",
+  "area": "网关巡检",
+  "purpose": "确认离线期间的数据留存和重放进度。",
+  "report": "sample-last",
+  "points": [
+    "gateway-offline/path",
+    "gateway-offline/append",
+    "gateway-offline/ack",
+    "gateway-offline/retained",
+    "gateway-offline/owner"
+  ]
+}

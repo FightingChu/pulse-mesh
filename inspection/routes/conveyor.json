@@ -1,0 +1,13 @@
+{
+  "title": "带式输送机",
+  "area": "输送设备",
+  "purpose": "跟踪输送带路径、托辊及落料点。",
+  "report": "critical-samples",
+  "points": [
+    "conveyor/entry",
+    "conveyor/roller",
+    "conveyor/return",
+    "conveyor/drive",
+    "conveyor/stop"
+  ]
+}

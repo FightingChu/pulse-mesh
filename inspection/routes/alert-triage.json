@@ -1,0 +1,13 @@
+{
+  "title": "新告警分诊",
+  "area": "告警处置",
+  "purpose": "以事件证据决定本班复查优先级。",
+  "report": "alerts-open",
+  "points": [
+    "alert-triage/level",
+    "alert-triage/source",
+    "alert-triage/context",
+    "alert-triage/owner",
+    "alert-triage/repeat"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "title": "确认凭证复核",
+  "area": "告警处置",
+  "purpose": "确保告警确认与实际处置有对应记录。",
+  "report": "ack-turnaround",
+  "points": [
+    "ack-review/list",
+    "ack-review/result",
+    "ack-review/time",
+    "ack-review/closure",
+    "ack-review/persistence"
+  ]
+}

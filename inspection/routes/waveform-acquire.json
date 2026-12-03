@@ -1,0 +1,13 @@
+{
+  "title": "波形采集核对",
+  "area": "采集准备",
+  "purpose": "确认输入长度、采样率及数据连续性。",
+  "report": "diagnosis-latest",
+  "points": [
+    "waveform-acquire/count",
+    "waveform-acquire/rate",
+    "waveform-acquire/range",
+    "waveform-acquire/continuity",
+    "waveform-acquire/timing"
+  ]
+}

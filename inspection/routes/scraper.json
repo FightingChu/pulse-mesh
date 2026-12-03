@@ -1,0 +1,13 @@
+{
+  "title": "刮板输送机",
+  "area": "输送设备",
+  "purpose": "以链条、回程与驱动数据定位卡阻线索。",
+  "report": "critical-samples",
+  "points": [
+    "scraper/chain",
+    "scraper/load",
+    "scraper/tail",
+    "scraper/trough",
+    "scraper/discharge"
+  ]
+}

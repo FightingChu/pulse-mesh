@@ -1,0 +1,13 @@
+{
+  "title": "电能计量",
+  "area": "电气巡视",
+  "purpose": "核对计量口径与负载变化。",
+  "report": "daily-counts",
+  "points": [
+    "energy-meter/register",
+    "energy-meter/multiplier",
+    "energy-meter/phase",
+    "energy-meter/power-factor",
+    "energy-meter/period"
+  ]
+}

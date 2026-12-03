@@ -1,0 +1,13 @@
+{
+  "title": "联轴器",
+  "area": "动力传动",
+  "purpose": "用外部观测和两端测点定位传动异常。",
+  "report": "fault-counts",
+  "points": [
+    "coupling/guard",
+    "coupling/axial",
+    "coupling/radial",
+    "coupling/repair",
+    "coupling/speed"
+  ]
+}

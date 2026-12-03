@@ -1,0 +1,13 @@
+{
+  "title": "轴承磨损复核",
+  "area": "诊断复核",
+  "purpose": "把高频能量异常与机械证据配对。",
+  "report": "high-band",
+  "points": [
+    "bearing-review/energy",
+    "bearing-review/housing",
+    "bearing-review/thermal",
+    "bearing-review/lube",
+    "bearing-review/follow"
+  ]
+}

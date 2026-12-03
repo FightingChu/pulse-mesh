@@ -1,0 +1,13 @@
+{
+  "title": "液压站",
+  "area": "流体输送",
+  "purpose": "关联压力稳定性与油液状态。",
+  "report": "sample-levels",
+  "points": [
+    "hydraulic/reservoir",
+    "hydraulic/pressure",
+    "hydraulic/filter",
+    "hydraulic/cooler",
+    "hydraulic/hose"
+  ]
+}

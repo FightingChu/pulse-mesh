@@ -1,0 +1,13 @@
+{
+  "title": "控制柜环境",
+  "area": "电气巡视",
+  "purpose": "在柜外核对环境条件与温湿度记录。",
+  "report": "temperature-range",
+  "points": [
+    "panel-climate/inlet",
+    "panel-climate/condensate",
+    "panel-climate/seal",
+    "panel-climate/thermostat",
+    "panel-climate/filterlog"
+  ]
+}

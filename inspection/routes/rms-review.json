@@ -1,0 +1,13 @@
+{
+  "title": "振动有效值复核",
+  "area": "诊断复核",
+  "purpose": "确认汇总读数是否对应相同工况和测量单位。",
+  "report": "metric-range",
+  "points": [
+    "rms-review/unit",
+    "rms-review/window",
+    "rms-review/spike",
+    "rms-review/trend",
+    "rms-review/severity"
+  ]
+}

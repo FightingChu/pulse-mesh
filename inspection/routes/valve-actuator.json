@@ -1,0 +1,13 @@
+{
+  "title": "调节阀执行器",
+  "area": "执行机构",
+  "purpose": "比对指令、反馈和工艺响应。",
+  "report": "sample-last",
+  "points": [
+    "valve-actuator/stroke",
+    "valve-actuator/supply",
+    "valve-actuator/lag",
+    "valve-actuator/limits",
+    "valve-actuator/packing"
+  ]
+}

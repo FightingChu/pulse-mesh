@@ -1,0 +1,13 @@
+{
+  "title": "不对中线索复核",
+  "area": "诊断复核",
+  "purpose": "核对主频倍数、轴向振动和维修历史。",
+  "report": "fault-counts",
+  "points": [
+    "alignment-review/ratio",
+    "alignment-review/ends",
+    "alignment-review/thermal",
+    "alignment-review/workorder",
+    "alignment-review/confirmation"
+  ]
+}

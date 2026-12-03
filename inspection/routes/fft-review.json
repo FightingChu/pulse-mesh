@@ -1,0 +1,13 @@
+{
+  "title": "频谱读图",
+  "area": "诊断复核",
+  "purpose": "从频率分辨率和能量占比复核诊断。",
+  "report": "peak-frequency",
+  "points": [
+    "fft-review/resolution",
+    "fft-review/bands",
+    "fft-review/nyquist",
+    "fft-review/windowing",
+    "fft-review/rounding"
+  ]
+}

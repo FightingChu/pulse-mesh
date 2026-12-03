@@ -1,0 +1,13 @@
+{
+  "title": "计量泵",
+  "area": "流体输送",
+  "purpose": "把计量读数与投加批次相核对。",
+  "report": "metric-range",
+  "points": [
+    "pump-meter/stroke",
+    "pump-meter/pulse",
+    "pump-meter/level",
+    "pump-meter/diaphragm",
+    "pump-meter/backpressure"
+  ]
+}

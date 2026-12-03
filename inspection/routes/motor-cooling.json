@@ -1,0 +1,13 @@
+{
+  "title": "电机通风",
+  "area": "动力传动",
+  "purpose": "从外部观察风路并关联机壳温度。",
+  "report": "temperature-range",
+  "points": [
+    "motor-cooling/intake",
+    "motor-cooling/exhaust",
+    "motor-cooling/fins",
+    "motor-cooling/fan",
+    "motor-cooling/ambient"
+  ]
+}

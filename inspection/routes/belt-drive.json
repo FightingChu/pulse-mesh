@@ -1,0 +1,13 @@
+{
+  "title": "皮带传动",
+  "area": "动力传动",
+  "purpose": "从护罩外判断带轮传动状态。",
+  "report": "critical-samples",
+  "points": [
+    "belt-drive/track",
+    "belt-drive/dust",
+    "belt-drive/slip",
+    "belt-drive/vibration",
+    "belt-drive/service"
+  ]
+}

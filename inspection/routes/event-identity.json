@@ -1,0 +1,13 @@
+{
+  "title": "事件身份复核",
+  "area": "采集链路",
+  "purpose": "核对重试、重启和跨设备事件的识别依据。",
+  "report": "event-gaps",
+  "points": [
+    "event-identity/scope",
+    "event-identity/session",
+    "event-identity/missing",
+    "event-identity/canonical",
+    "event-identity/retention"
+  ]
+}

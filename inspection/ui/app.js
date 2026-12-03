@@ -1,0 +1,117 @@
+'use strict';
+const data = JSON.parse(document.querySelector('#dataset').textContent);
+const $ = id => document.getElementById(id);
+const statuses = ['待检查', '正常', '需跟进', '无法核实'];
+const allIds = new Set(data.routes.flatMap(r => r.points.map(p => p.id)));
+let sheet = {version: 1, shift: '', asset: '', entries: {}};
+let current = data.routes[0];
+let dirty = false;
+function el(tag, text) { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; return node; }
+function updateProgress() {
+  const entries = current.points.map(p => sheet.entries[p.id]);
+  const done = entries.filter(e => e && e.status !== '待检查').length;
+  const follow = entries.filter(e => e?.status === '需跟进' || e?.status === '无法核实').length;
+  $('progress').textContent = `已记录 ${done} / ${entries.length} 项，需跟进或复核 ${follow} 项`;
+}
+function updateFollowup() {
+  const list = $('followup-list');
+  list.replaceChildren();
+  for (const route of data.routes) {
+    for (const point of route.points) {
+      const status = sheet.entries[point.id]?.status;
+      if (status !== '需跟进' && status !== '无法核实') continue;
+      const link = el('a', `${route.title} / ${point.title} · ${status}`);
+      link.href = '#' + point.id;
+      const item = el('li');
+      item.append(link);
+      list.append(item);
+    }
+  }
+  $('followup-count').textContent = `跨路线待办（${list.children.length}）`;
+}
+function selectRoute(route, point) {
+  current = route;
+  $('route-title').textContent = route.title; $('area').textContent = route.area; $('purpose').textContent = route.purpose;
+  $('points').replaceChildren();
+  for (const card of route.points) {
+    const row = el('section'); row.className = 'point'; row.id = card.id;
+    const heading = el('h3'); const link = el('a', card.title); link.href = '#' + card.id; heading.append(link);
+    const status = el('select'); for (const label of statuses) status.append(new Option(label, label));
+    const note = el('textarea'); note.rows = 2; note.maxLength = 4000;
+    const saved = sheet.entries[card.id]; status.value = saved?.status || statuses[0]; note.value = saved?.note || '';
+    const label = el('label', '检查结果'); label.append(status);
+    const evidence = el('label', '现场记录'); evidence.append(note);
+    const paper = el('p', note.value); paper.className = 'print-note';
+    function changed() {
+      if (status.value === statuses[0] && !note.value) delete sheet.entries[card.id];
+      else sheet.entries[card.id] = {status:status.value, note:note.value};
+      dirty = true; paper.textContent = note.value; updateProgress();
+    }
+    status.onchange = () => { changed(); updateFollowup(); }; note.oninput = changed;
+    row.append(heading, el('p', card.observe), el('p','留证 · '+card.evidence), el('p','跟进 · '+card.action), label, evidence, paper);
+    $('points').append(row);
+  }
+  updateProgress(); updateFollowup(); listRoutes();
+  if (data.reports[route.report]) $('reports').value = route.report;
+  showReport();
+  if (point) $(point)?.scrollIntoView();
+}
+function listRoutes() {
+  const q = $('search').value.trim().toLocaleLowerCase(); const list = $('routes'); list.replaceChildren();
+  for (const route of data.routes) {
+    const routeMatch = [route.area, route.title, route.purpose].join(' ').toLocaleLowerCase().includes(q);
+    const matches = routeMatch ? [route] : route.points.filter(p => [p.title,p.observe,p.evidence,p.action].join(' ').toLocaleLowerCase().includes(q));
+    for (const match of matches) {
+      const b = el('button', routeMatch ? route.title : `${route.title} · ${match.title}`);
+      b.setAttribute('aria-current', String(current.id === route.id));
+      b.onclick = () => { location.hash = match.id; };
+      list.append(b);
+    }
+  }
+  if (!list.children.length) list.append(el('p','没有匹配的路线或检查点'));
+}
+function navigate() {
+  const id = location.hash.slice(1); const route = data.routes.find(r => r.id === id.split('/')[0]);
+  selectRoute(route || data.routes[0], allIds.has(id) ? id : undefined);
+}
+function showReport() {
+  const table = $('table'); table.replaceChildren(); const report = data.reports[$('reports').value];
+  $('source').textContent = report ? `日志范围 · ${data.device} · 时间为 UTC` : '生成时提供 --journals 即可查看日志报表。';
+  if (!report) return;
+  if (!report.rows.length) { table.append(el('p','所选范围内没有记录')); return; }
+  const grid = el('table'); const head = grid.createTHead().insertRow();
+  for (const col of report.columns) head.append(el('th',col));
+  const body = grid.createTBody(); for (const record of report.rows) {const row = body.insertRow(); for (const v of record) row.insertCell().textContent = v ?? '—';}
+  table.append(grid); if (report.truncated) table.append(el('p','显示前 500 行，可按设备重新生成报表。'));
+}
+for (const [key,report] of Object.entries(data.reports)) $('reports').append(new Option(report.title,key));
+$('reports').disabled = !$('reports').options.length;
+$('reports').onchange = showReport; $('search').oninput = listRoutes;
+for (const key of ['shift','asset']) $(key).oninput = () => { sheet[key] = $(key).value; dirty = true; };
+$('print').onclick = () => window.print();
+$('export').onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'}));
+  const a = el('a'); a.href = url; a.download = 'pulse-inspection-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
+  document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+  dirty = false; $('notice').textContent = '已请求下载交班单，请在下载目录确认文件。';
+};
+function checkedSheet(obj) {
+  if (!obj || obj.version!==1 || typeof obj.shift!=='string' || typeof obj.asset!=='string' || obj.shift.length>160 || obj.asset.length>160 || !obj.entries || Array.isArray(obj.entries) || typeof obj.entries!=='object') throw Error('交班单格式错误');
+  const entries = {};
+  for (const [key,entry] of Object.entries(obj.entries)) {
+    if (!allIds.has(key) || !entry || !statuses.includes(entry.status) || typeof entry.note!=='string' || entry.note.length>4000) throw Error('交班单含未知检查点或无效记录');
+    entries[key] = {status:entry.status,note:entry.note};
+  }
+  return {version:1,shift:obj.shift,asset:obj.asset,entries};
+}
+$('import').onchange = async event => {
+  const file=event.target.files[0]; if (!file) return;
+  try {
+    if (file.size>32*1024*1024) throw Error('交班单超过大小限制');
+    const restored = checkedSheet(JSON.parse(await file.text()));
+    if (dirty && !window.confirm('用载入的交班单替换当前未导出的记录？')) return;
+    sheet=restored; $('shift').value=sheet.shift; $('asset').value=sheet.asset; dirty=false; navigate(); $('notice').textContent='已载入交班单';
+  } catch (err) { $('notice').textContent=err.message; } finally { event.target.value=''; }
+};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+window.addEventListener('hashchange',navigate); navigate();

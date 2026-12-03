@@ -1,0 +1,13 @@
+{
+  "title": "时间轴核对",
+  "area": "采集质量",
+  "purpose": "识别时区、设备校时及采集顺序造成的误读。",
+  "report": "sample-gaps",
+  "points": [
+    "clock-audit/offset",
+    "clock-audit/order",
+    "clock-audit/clock-step",
+    "clock-audit/resolution",
+    "clock-audit/handoff"
+  ]
+}

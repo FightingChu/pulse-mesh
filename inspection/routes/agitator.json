@@ -1,0 +1,13 @@
+{
+  "title": "搅拌机",
+  "area": "工艺设备",
+  "purpose": "关联槽内工况与驱动负载。",
+  "report": "sample-levels",
+  "points": [
+    "agitator/level",
+    "agitator/current",
+    "agitator/shaft",
+    "agitator/vessel",
+    "agitator/speed"
+  ]
+}

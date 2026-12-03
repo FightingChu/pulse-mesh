@@ -1,0 +1,14 @@
+{
+  "title": "班末交班",
+  "area": "班组交接",
+  "purpose": "将现场结论、遗留项和报告交给下一班。",
+  "report": "alerts-open",
+  "points": [
+    "shift-close/coverage",
+    "shift-close/exceptions",
+    "shift-close/retests",
+    "shift-close/export",
+    "shift-close/review",
+    "shift-close/print-check"
+  ]
+}

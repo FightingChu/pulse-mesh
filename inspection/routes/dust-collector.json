@@ -1,0 +1,13 @@
+{
+  "title": "袋式除尘器",
+  "area": "空气系统",
+  "purpose": "结合压差、清灰及灰斗状态复核风路阻力。",
+  "report": "daily-range",
+  "points": [
+    "dust-collector/pressure",
+    "dust-collector/pulse",
+    "dust-collector/hopper",
+    "dust-collector/seal",
+    "dust-collector/emission"
+  ]
+}

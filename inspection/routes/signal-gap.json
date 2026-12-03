@@ -1,0 +1,13 @@
+{
+  "title": "样本断档核对",
+  "area": "采集质量",
+  "purpose": "区别停机、重放与传感器失联。",
+  "report": "sample-gaps",
+  "points": [
+    "signal-gap/baseline",
+    "signal-gap/first-gap",
+    "signal-gap/return",
+    "signal-gap/coverage",
+    "signal-gap/impact"
+  ]
+}

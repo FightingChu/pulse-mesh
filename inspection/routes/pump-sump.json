@@ -1,0 +1,13 @@
+{
+  "title": "集水坑排水",
+  "area": "流体输送",
+  "purpose": "核对液位、排水能力和当班启停。",
+  "report": "sample-last",
+  "points": [
+    "pump-sump/float",
+    "pump-sump/starts",
+    "pump-sump/check",
+    "pump-sump/screen",
+    "pump-sump/backup"
+  ]
+}

@@ -1,0 +1,146 @@
+import hashlib
+import json
+from contextlib import closing
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from catalog import load_catalog
+from journal import load_copy
+from reports import load_reports, run_report
+from workbench import render
+
+
+class WorkbenchTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.reports = load_reports()
+        self.start = '2026-12-02T08:00:00+08:00'
+        self.sample = dict(device_id='motor', metric='v', value=4.8, level='critical', ts=self.start)
+        self.alert = dict(id='a1', device_id='motor', metric='v', value=4.8, level='critical', created_at=self.start)
+        self.write('samples', [self.sample, {**self.sample, 'device_id':'other', 'value':9}])
+        self.write('diagnoses', [dict(device_id='motor', event_id='d', fault='normal', dominant_hz=25, peak_amplitude=1, low_band=0, mid_band=1, high_band=0, diagnosed_at=self.start)])
+        self.write('alerts', [dict(type='create', alert=self.alert), dict(type='ack', id='a1', seen_at='2026-12-02T00:00:05Z'), dict(type='dedup', event_key='already-seen')])
+
+    def write(self, name, records):
+        (self.folder / (name+'.jsonl')).write_text(''.join(json.dumps(r)+'\n' for r in records), encoding='utf-8')
+
+    def test_every_card_and_report_is_reachable(self):
+        routes = load_catalog()
+        self.assertEqual({r['report'] for r in routes}, set(self.reports))
+        used = [p['id'] for r in routes for p in r['points']]
+        self.assertCountEqual(used, [p.relative_to(ROOT/'points').with_suffix('').as_posix() for p in (ROOT/'points').rglob('*.md')])
+        self.assertEqual(len(used), len(set(used)))
+
+    def test_report_scope_and_ack_replay(self):
+        hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+        with closing(load_copy(self.folder)) as db:
+            def rows(key): return run_report(db, self.reports[key], 'motor')['rows']
+            for key in self.reports:
+                with self.subTest(key=key):
+                    self.assertTrue(all(row[0]=='motor' for row in rows(key)))
+                    self.assertEqual(run_report(db,self.reports[key],"' OR 1=1 --")['rows'], [])
+            self.assertEqual(rows('inventory')[0][:4], ('motor',1,1,1))
+            self.assertEqual(rows('alerts-open'), [])
+            self.assertEqual(rows('ack-turnaround')[0][-1], 5)
+            self.assertEqual(rows('temperature-range')[0][1:5], (1,0,None,None))
+        self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest()==digest for p,digest in hashes.items()))
+
+    def test_row_limit_and_empty_result(self):
+        self.write('samples', [{**self.sample, 'event_id':str(i)} for i in range(501)])
+        with closing(load_copy(self.folder)) as db:
+            result = run_report(db, self.reports['critical-samples'], None)
+            self.assertEqual(len(result['rows']),500)
+            self.assertTrue(result['truncated'])
+            self.assertEqual(run_report(db,self.reports['metric-range'],None)['rows'][0][2],501)
+
+    def test_latest_reports_preserve_nanosecond_order(self):
+        newer = '2026-12-03T08:00:00.123456900+08:00'
+        older = '2026-12-02T19:00:00.1234561-05:00'
+        expected = '2026-12-03T00:00:00.123456900Z'
+        self.write('samples', [
+            {**self.sample, 'event_id': 'newer', 'ts': newer},
+            {**self.sample, 'event_id': 'older', 'ts': older},
+            {**self.sample, 'device_id': 'legacy', 'ts': '2026-12-03T00:00:00Z'},
+            {**self.sample, 'device_id': 'micros', 'ts': '2026-12-03T00:00:00.123456Z'},
+        ])
+        self.write('diagnoses', [
+            dict(device_id='motor', event_id=event, fault='normal', dominant_hz=25,
+                 peak_amplitude=1, low_band=0, mid_band=1, high_band=0, diagnosed_at=timestamp)
+            for event, timestamp in [('newer', newer), ('older', older)]
+        ])
+        self.write('alerts', [
+            dict(type='create', alert={**self.alert, 'created_at': older}),
+            dict(type='ack', id='a1', seen_at=newer),
+        ])
+        with closing(load_copy(self.folder)) as db:
+            for key in ['sample-last', 'diagnosis-latest']:
+                with self.subTest(report=key):
+                    row, = run_report(db, self.reports[key], 'motor')['rows']
+                    self.assertEqual(row[-2:], (expected, 'newer'))
+            inventory, = run_report(db, self.reports['inventory'], 'motor')['rows']
+            self.assertEqual(inventory[-2:], ('2026-12-03T00:00:00.123456100Z', expected))
+            acknowledgment, = run_report(db, self.reports['ack-turnaround'], 'motor')['rows']
+            self.assertEqual(acknowledgment[3:5], ('2026-12-03T00:00:00.123456100Z', expected))
+            for device, timestamp in [('legacy', '2026-12-03T00:00:00.000000000Z'),
+                                      ('micros', '2026-12-03T00:00:00.123456000Z')]:
+                with self.subTest(device=device):
+                    row, = run_report(db, self.reports['sample-last'], device)['rows']
+                    self.assertEqual(row[-2], timestamp)
+
+    def test_render_escapes_log_text(self):
+        value = '</script><h1>设备</h1>'
+        page = render({'routes':[], 'reports':{}, 'device':value})
+        self.assertNotIn(value, page)
+        embedded = page.split('id="dataset">',1)[1].split('</script>',1)[0]
+        self.assertEqual(json.loads(embedded)['device'],value)
+
+    def test_finite_means_survive_large_values_and_cancellation(self):
+        maximum = sys.float_info.max
+        tiny = float.fromhex('0x0.0000000000001p-1022')
+        cases = {
+            'positive': ([maximum, maximum], maximum),
+            'negative': ([-maximum, -maximum], -maximum),
+            'cancel': ([maximum, 1.0, -maximum], 1.0 / 3),
+            'tiny': ([tiny, tiny], tiny),
+            'zero': ([0.0, 0.0], 0.0),
+            'ordinary': ([1.0, 2.0, 3.0], 2.0),
+        }
+        self.write('samples', [
+            {**self.sample, 'device_id': device, 'value': value}
+            for device, (values, expected) in cases.items() for value in values
+        ])
+        with closing(load_copy(self.folder)) as db:
+            report = self.reports['metric-range']
+            for device, (values, expected) in cases.items():
+                with self.subTest(device=device):
+                    row, = run_report(db, report, device)['rows']
+                    self.assertEqual(row[2:], (len(values), min(values), max(values), expected))
+            self.assertEqual(run_report(db, report, 'missing')['rows'], [])
+        output = self.folder / 'finite-means.html'
+        subprocess.run([
+            sys.executable, str(ROOT / 'workbench.py'), '--journals', str(self.folder),
+            '--output', str(output),
+        ], capture_output=True, check=True)
+        embedded = output.read_text(encoding='utf-8').split('id="dataset">', 1)[1].split('</script>', 1)[0]
+        rows = json.loads(embedded)['reports']['metric-range']['rows']
+        self.assertEqual({row[0]: row[-1] for row in rows}, {key: case[1] for key, case in cases.items()})
+
+    def test_invalid_lines_and_output_collision(self):
+        output = self.folder/'report.html'
+        command = [sys.executable, str(ROOT/'workbench.py'), '--journals',str(self.folder),'--output',str(output)]
+        bad = self.folder/'samples.jsonl'
+        with bad.open('ab') as f: f.write(b'null\n')
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode,0)
+        self.assertFalse(output.exists())
+        with self.assertRaisesRegex(ValueError, r'samples\.jsonl:3'):
+            load_copy(self.folder)
+        self.write('samples', [self.sample])
+        subprocess.run(command, capture_output=True, check=True)
+        existing = output.read_bytes()
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode,0)
+        self.assertEqual(output.read_bytes(), existing)

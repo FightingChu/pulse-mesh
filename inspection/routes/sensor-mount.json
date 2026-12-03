@@ -1,0 +1,13 @@
+{
+  "title": "振动传感器安装复核",
+  "area": "采集准备",
+  "purpose": "找出因安装位置和方向变化而失去可比性的测量。",
+  "report": "sample-last",
+  "points": [
+    "sensor-mount/location",
+    "sensor-mount/axis",
+    "sensor-mount/base",
+    "sensor-mount/lead",
+    "sensor-mount/identity"
+  ]
+}

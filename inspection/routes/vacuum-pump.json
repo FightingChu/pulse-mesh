@@ -1,0 +1,13 @@
+{
+  "title": "真空泵组",
+  "area": "流体输送",
+  "purpose": "检查抽空能力、密封介质和排气侧状态。",
+  "report": "metric-range",
+  "points": [
+    "vacuum-pump/pumpdown",
+    "vacuum-pump/gauge",
+    "vacuum-pump/seal-fluid",
+    "vacuum-pump/exhaust",
+    "vacuum-pump/leakback"
+  ]
+}

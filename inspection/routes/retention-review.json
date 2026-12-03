@@ -1,0 +1,13 @@
+{
+  "title": "历史留存解释",
+  "area": "数据交接",
+  "purpose": "区分列表可见范围与完整日志记录。",
+  "report": "inventory",
+  "points": [
+    "retention-review/scope",
+    "retention-review/oldest",
+    "retention-review/index",
+    "retention-review/alerts",
+    "retention-review/restore"
+  ]
+}

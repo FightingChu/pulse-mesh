@@ -1,0 +1,13 @@
+{
+  "title": "压力通道",
+  "area": "仪表巡视",
+  "purpose": "识别表计偏差、引压管问题和数据跳变。",
+  "report": "daily-range",
+  "points": [
+    "pressure-channel/basis",
+    "pressure-channel/level",
+    "pressure-channel/damping",
+    "pressure-channel/impulse",
+    "pressure-channel/limit"
+  ]
+}

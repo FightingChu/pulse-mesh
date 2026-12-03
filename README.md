@@ -44,6 +44,8 @@ This project is sponsored by the [ApophisCode](https://www.apophiscode.com) Seed
 
 ## 跑起来
 
+现场巡检可使用[离线巡检工作台](inspection/README.md)。按设备选择路线、填写检查结果、导出交班单；提供云端日志副本后可查看设备报表。生成的 HTML 可在浏览器中离线打开。
+
 Windows 本机演示见 [开发环境：本机演示](docs/dev-setup.md#本机演示powershell)。按独立终端启动 Python AI 和 Go 云端，再运行完整的 PowerShell 请求示例：生成 1024 个真实数值采样点、提交样本与诊断、查询记录并按返回 ID 确认告警。无需硬件或 Flutter，数据保存在独立的本机演示目录。
 
 该说明提供本机已安装工具的绝对路径，避开不可用的 `py` launcher 和未加入 PATH 的 Cargo；其他机器按实际安装位置修改路径。Rust 网关的启动与离线重放步骤也在同一节。

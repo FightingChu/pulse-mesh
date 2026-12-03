@@ -1,0 +1,13 @@
+{
+  "title": "变频驱动",
+  "area": "电气巡视",
+  "purpose": "从外部面板复核工况与驱动保护。",
+  "report": "critical-samples",
+  "points": [
+    "motor-vfd/mode",
+    "motor-vfd/frequency",
+    "motor-vfd/heatsink",
+    "motor-vfd/history",
+    "motor-vfd/ramps"
+  ]
+}

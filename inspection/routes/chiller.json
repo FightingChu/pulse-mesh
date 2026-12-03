@@ -1,0 +1,13 @@
+{
+  "title": "冷水机组",
+  "area": "冷却系统",
+  "purpose": "关联蒸发冷凝工况与负荷。",
+  "report": "temperature-range",
+  "points": [
+    "chiller/leaving",
+    "chiller/condense",
+    "chiller/evaporate",
+    "chiller/compress",
+    "chiller/interlock"
+  ]
+}

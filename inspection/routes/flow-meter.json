@@ -1,0 +1,13 @@
+{
+  "title": "流量读数验收",
+  "area": "仪表巡视",
+  "purpose": "确认方向、量程和累计口径适合当前班次。",
+  "report": "sample-gaps",
+  "points": [
+    "flow-meter/direction",
+    "flow-meter/range",
+    "flow-meter/total",
+    "flow-meter/empty",
+    "flow-meter/compare"
+  ]
+}

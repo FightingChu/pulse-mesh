@@ -1,0 +1,13 @@
+{
+  "title": "重放对账",
+  "area": "网关巡检",
+  "purpose": "将本地缓存记录与云端事件逐项核对。",
+  "report": "event-gaps",
+  "points": [
+    "outbox-reconcile/route",
+    "outbox-reconcile/prefix",
+    "outbox-reconcile/legacy",
+    "outbox-reconcile/bytes",
+    "outbox-reconcile/receipt"
+  ]
+}

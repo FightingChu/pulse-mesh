@@ -1,0 +1,13 @@
+{
+  "title": "遥测批次投递",
+  "area": "采集链路",
+  "purpose": "从发送记录追踪一批遥测的最终去向。",
+  "report": "sample-levels",
+  "points": [
+    "batch-delivery/source",
+    "batch-delivery/receipt",
+    "batch-delivery/identity",
+    "batch-delivery/time-gap",
+    "batch-delivery/verify"
+  ]
+}

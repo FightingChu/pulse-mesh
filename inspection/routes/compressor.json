@@ -1,0 +1,13 @@
+{
+  "title": "空压机组",
+  "area": "空气系统",
+  "purpose": "检查加载循环与排气冷却。",
+  "report": "temperature-range",
+  "points": [
+    "compressor/cycle",
+    "compressor/outlet",
+    "compressor/drain",
+    "compressor/separator",
+    "compressor/trip"
+  ]
+}

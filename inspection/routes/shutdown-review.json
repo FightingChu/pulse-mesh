@@ -1,0 +1,13 @@
+{
+  "title": "停机回顾",
+  "area": "运行工况",
+  "purpose": "复核降载、停转和采集停止的先后顺序。",
+  "report": "sample-last",
+  "points": [
+    "shutdown-review/unload",
+    "shutdown-review/coast",
+    "shutdown-review/residual",
+    "shutdown-review/final",
+    "shutdown-review/hold"
+  ]
+}

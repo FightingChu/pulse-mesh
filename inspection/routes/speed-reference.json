@@ -1,0 +1,13 @@
+{
+  "title": "转速参考核验",
+  "area": "采集准备",
+  "purpose": "给主频判据提供可追溯的转频。",
+  "report": "peak-frequency",
+  "points": [
+    "speed-reference/rpm",
+    "speed-reference/shaft",
+    "speed-reference/time",
+    "speed-reference/slip",
+    "speed-reference/stop"
+  ]
+}

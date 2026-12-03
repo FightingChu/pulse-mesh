@@ -1,0 +1,13 @@
+{
+  "title": "日志副本验收",
+  "area": "数据交接",
+  "purpose": "为离线报表建立可复核的输入副本。",
+  "report": "inventory",
+  "points": [
+    "journal-copy/origin",
+    "journal-copy/freeze",
+    "journal-copy/size",
+    "journal-copy/encoding",
+    "journal-copy/recheck"
+  ]
+}

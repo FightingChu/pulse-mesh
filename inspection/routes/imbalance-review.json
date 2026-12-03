@@ -1,0 +1,13 @@
+{
+  "title": "不平衡线索复核",
+  "area": "诊断复核",
+  "purpose": "检查转频成分与负载、积灰关系。",
+  "report": "peak-amplitude",
+  "points": [
+    "imbalance-review/fundamental",
+    "imbalance-review/direction",
+    "imbalance-review/packing",
+    "imbalance-review/load",
+    "imbalance-review/repair"
+  ]
+}

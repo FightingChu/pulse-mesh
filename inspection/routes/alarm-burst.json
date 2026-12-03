@@ -1,0 +1,13 @@
+{
+  "title": "告警集中出现",
+  "area": "告警处置",
+  "purpose": "定位同一时段内告警增多的来源。",
+  "report": "alert-daily",
+  "points": [
+    "alarm-burst/cluster",
+    "alarm-burst/spread",
+    "alarm-burst/metric",
+    "alarm-burst/state",
+    "alarm-burst/close"
+  ]
+}

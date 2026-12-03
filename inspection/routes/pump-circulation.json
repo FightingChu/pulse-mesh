@@ -1,0 +1,13 @@
+{
+  "title": "循环水泵组",
+  "area": "冷却系统",
+  "purpose": "核对共同母管上的泵组分担。",
+  "report": "sample-levels",
+  "points": [
+    "pump-circulation/share",
+    "pump-circulation/header",
+    "pump-circulation/return",
+    "pump-circulation/strainer",
+    "pump-circulation/sealwater"
+  ]
+}

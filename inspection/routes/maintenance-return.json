@@ -1,0 +1,13 @@
+{
+  "title": "检修后回归",
+  "area": "运行工况",
+  "purpose": "比较检修前后同工况的设备表现。",
+  "report": "diagnosis-latest",
+  "points": [
+    "maintenance-return/scope",
+    "maintenance-return/reference",
+    "maintenance-return/runin",
+    "maintenance-return/outcome",
+    "maintenance-return/followup"
+  ]
+}

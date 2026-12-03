@@ -1,0 +1,114 @@
+"""Build an in-memory reporting database from a stopped cloud service's journal copy."""
+
+import datetime as dt
+import json
+import math
+import re
+import sqlite3
+from fractions import Fraction
+from pathlib import Path
+
+MAX_LINE = 2 * 1024 * 1024
+
+
+class FiniteMean:
+    def __init__(self):
+        self.total = Fraction()
+        self.count = 0
+
+    def step(self, value):
+        if value is not None:
+            # Exact accumulation avoids overflow and preserves cancellation.
+            self.total += Fraction(value)
+            self.count += 1
+
+    def finalize(self):
+        return float(self.total / self.count) if self.count else None
+
+
+def text(record, name, default=None):
+    value = record.get(name, default)
+    if not isinstance(value, str) or (default is None and not value):
+        raise ValueError(f'{name} 需要非空文本')
+    return value
+
+
+def number(record, name, optional=False):
+    if optional and name not in record:
+        return None
+    value = record.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f'{name} 需要有限数值')
+    return float(value)
+
+
+def stamp(record, name):
+    source = text(record, name)
+    value = dt.datetime.fromisoformat(source)
+    if value.tzinfo is None:
+        raise ValueError(f'{name} 缺少时区')
+    # datetime truncates the sub-microsecond digits in Go's journal timestamps.
+    fraction = re.search(r'[.,](\d+)(?:Z|[+-]\d{2}:\d{2})$', source)
+    remainder = fraction.group(1)[6:9].ljust(3, '0') if fraction else '000'
+    return value.astimezone(dt.timezone.utc).isoformat(timespec='microseconds').replace('+00:00', remainder + 'Z')
+
+
+def sample(db, obj):
+    db.execute('INSERT INTO samples VALUES(?,?,?,?,?,?,?)', (text(obj,'device_id'),text(obj,'event_id',''),text(obj,'metric'),number(obj,'value'),text(obj,'level',''),number(obj,'temp_c',True),stamp(obj,'ts')))
+
+
+def diagnosis(db, obj):
+    db.execute('INSERT INTO diagnoses VALUES(?,?,?,?,?,?,?,?,?)', (text(obj,'device_id'),text(obj,'event_id',''),text(obj,'fault'),*(number(obj,k) for k in ('dominant_hz','peak_amplitude','low_band','mid_band','high_band')),stamp(obj,'diagnosed_at')))
+
+
+def alert(db, record):
+    kind = record.get('type')
+    if kind == 'dedup' and text(record, 'event_key'):
+        return
+    if kind == 'ack':
+        changed = db.execute('UPDATE alerts SET acked=1,acked_at=COALESCE(acked_at,?) WHERE id=?', (stamp(record,'seen_at') if record.get('seen_at') else None, text(record,'id')))
+        if not changed.rowcount:
+            raise ValueError('确认记录找不到对应的创建记录，请提供完整副本')
+        return
+    obj = record.get('alert')
+    if kind != 'create' or not isinstance(obj, dict):
+        raise ValueError('无效告警记录')
+    acked = obj.get('acked', False)
+    if not isinstance(acked, bool):
+        raise ValueError('acked 应为布尔值')
+    db.execute('INSERT INTO alerts VALUES(?,?,?,?,?,?,?,?,?,?)', (text(obj,'id'),text(obj,'device_id'),text(obj,'event_id',''),text(obj,'metric'),text(obj,'level'),number(obj,'value'),text(obj,'message',''),stamp(obj,'created_at'),acked,stamp(obj,'acked_at') if obj.get('acked_at') else None))
+
+
+def load_copy(directory):
+    directory = Path(directory)
+    db = sqlite3.connect(':memory:')
+    try:
+        db.create_aggregate('finite_mean', 1, FiniteMean)
+        db.executescript('''
+            CREATE TABLE samples(device TEXT,event TEXT,metric TEXT,value REAL,level TEXT,temp REAL,ts TEXT);
+            CREATE TABLE diagnoses(device TEXT,event TEXT,fault TEXT,hz REAL,peak REAL,low REAL,mid REAL,high REAL,ts TEXT);
+            CREATE TABLE alerts(id TEXT PRIMARY KEY,device TEXT,event TEXT,metric TEXT,level TEXT,value REAL,message TEXT,ts TEXT,acked INTEGER,acked_at TEXT);
+        ''')
+        for name, consume in [('samples',sample),('diagnoses',diagnosis),('alerts',alert)]:
+            path = directory / f'{name}.jsonl'
+            with path.open('rb') as stream:
+                line_number = 0
+                while raw := stream.readline(MAX_LINE + 2):
+                    line_number += 1
+                    try:
+                        if len(raw.removesuffix(b'\n')) > MAX_LINE:
+                            raise ValueError('记录超过 2 MiB')
+                        if raw in (b'\n', b'\r\n'):
+                            continue
+                        obj = json.loads(raw.decode('utf-8'))
+                        if not isinstance(obj, dict):
+                            raise ValueError('需要 JSON 对象')
+                        consume(db, obj)
+                    except (ValueError, OverflowError, sqlite3.Error) as error:
+                        raise ValueError(f'{path.name}:{line_number}: {error}') from error
+        db.commit()
+        db.execute('PRAGMA query_only=ON')
+        return db
+    except BaseException:
+        db.close()
+        raise

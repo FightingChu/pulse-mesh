@@ -1,0 +1,14 @@
+{
+  "title": "接班准备",
+  "area": "班组交接",
+  "purpose": "核对本班巡检范围、未处理项和数据时点。",
+  "report": "inventory",
+  "points": [
+    "shift-start/scope",
+    "shift-start/previous",
+    "shift-start/backlog",
+    "shift-start/clock",
+    "shift-start/access",
+    "shift-start/report-scope"
+  ]
+}

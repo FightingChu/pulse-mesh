@@ -1,0 +1,13 @@
+{
+  "title": "备用泵",
+  "area": "流体输送",
+  "purpose": "核实待命条件和轮换记录。",
+  "report": "sample-last",
+  "points": [
+    "pump-standby/availability",
+    "pump-standby/rotation",
+    "pump-standby/liquid",
+    "pump-standby/lineup",
+    "pump-standby/feedback"
+  ]
+}
