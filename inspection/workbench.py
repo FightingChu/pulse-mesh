@@ -23,7 +23,9 @@ def main(argv=None):
     parser.add_argument('--journals', type=Path, help='已停止写入的三个云端 JSONL 日志的副本目录')
     parser.add_argument('--device', help='仅汇总该设备的日志')
     args = parser.parse_args(argv)
-    if args.device and not args.journals:
+    if args.device == '':
+        parser.error('--device 不能为空；省略 --device 可汇总全部设备')
+    if args.device is not None and not args.journals:
         parser.error('--device 需要 --journals')
     routes = load_catalog()
     reports = load_reports()

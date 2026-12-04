@@ -253,3 +253,33 @@ class WorkbenchTest(unittest.TestCase):
         existing = output.read_bytes()
         self.assertNotEqual(subprocess.run(command, capture_output=True).returncode,0)
         self.assertEqual(output.read_bytes(), existing)
+
+    def test_empty_device_scope_is_rejected_instead_of_meaning_all_devices(self):
+        command = [sys.executable, '-X', 'utf8', str(ROOT/'workbench.py')]
+        for with_journals in (False, True):
+            with self.subTest(with_journals=with_journals):
+                output = self.folder / f'empty-device-{with_journals}.html'
+                arguments = ['--journals', str(self.folder)] if with_journals else []
+                result = subprocess.run(command + arguments + ['--device', '', '--output', str(output)],
+                                        capture_output=True, text=True, encoding='utf-8')
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('--device 不能为空', result.stderr)
+                self.assertFalse(output.exists())
+        devices = ['motor', 'other', ' motor ', ' ']
+        self.write('samples', [{**self.sample, 'device_id':device} for device in devices])
+        hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+        for index, device in enumerate([None, *devices]):
+            with self.subTest(device=device):
+                output = self.folder / f'device-{index}.html'
+                arguments = [] if device is None else ['--device', device]
+                subprocess.run(command + ['--journals', str(self.folder), '--output', str(output)] + arguments,
+                               capture_output=True, check=True)
+                embedded = output.read_text(encoding='utf-8').split('id="dataset">', 1)[1].split('</script>', 1)[0]
+                data = json.loads(embedded)
+                self.assertEqual(data['device'], '全部设备' if device is None else device)
+                self.assertEqual({row[0] for row in data['reports']['inventory']['rows']},
+                                 set(devices) if device is None else {device})
+                if device is not None:
+                    self.assertTrue(all(row[0] == device for report in data['reports'].values()
+                                        for row in report['rows']))
+        self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest()==digest for p,digest in hashes.items()))
