@@ -102,3 +102,80 @@ test('canceled handoff downloads preserve edits and replacement confirmation', a
   assert.equal(await guarded(page), false);
   assert.deepEqual(errors, []);
 });
+
+test('only the latest selected handoff may update records or import status', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true});
+  const errors = [];
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  for (const order of ['new-first', 'old-first', 'old-error', 'new-error']) {
+    await t.test(order, async () => {
+      const page = await context.newPage();
+      page.setDefaultTimeout(6000);
+      await page.addInitScript(() => {
+        const read = File.prototype.text;
+        window.releaseImport = {};
+        File.prototype.text = function () {
+          return new Promise((resolve, reject) => {
+            window.releaseImport[this.name] = async fail => {
+              if (fail) reject(Error('读取失败：' + this.name));
+              else resolve(await read.call(this));
+            };
+          });
+        };
+      });
+      await page.goto(pathToFileURL(html).href);
+      await page.evaluate(() => {
+        const input = document.getElementById('import');
+        const handle = input.onchange;
+        window.importCompletions = [];
+        input.onchange = event => {
+          const name = event.target.files[0].name;
+          return handle(event).finally(() => window.importCompletions.push(name));
+        };
+      });
+      const card = page.locator('#points .point').first();
+      const id = await card.getAttribute('id');
+      const file = (name, shift) => ({
+        name, mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({
+          version: 1, shift, asset: shift,
+          entries: {[id]: {status: '需跟进', note: shift}},
+        })),
+      });
+      const dialogs = [];
+      page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
+      if (order === 'new-error') {
+        await page.locator('#shift').fill('现场编辑');
+        await card.locator('textarea').fill('现场备注');
+      }
+      await page.locator('#import').setInputFiles(file('old.json', '旧班次'));
+      await page.waitForFunction(() => Boolean(window.releaseImport['old.json']));
+      await page.locator('#import').setInputFiles(file('new.json', '新班次'));
+      await page.waitForFunction(() => Boolean(window.releaseImport['new.json']));
+      const release = async (name, fail = false) => {
+        await page.evaluate(({name, fail}) => window.releaseImport[name](fail), {name, fail});
+        await page.waitForFunction(name => window.importCompletions.includes(name), name);
+      };
+      if (order === 'old-first') {
+        await release('old.json');
+        assert.equal(await page.locator('#shift').inputValue(), '');
+        assert.equal(await page.locator('#import').evaluate(input => input.files[0]?.name), 'new.json');
+        assert.equal(await page.locator('#notice').textContent(), '');
+        await release('new.json');
+      } else {
+        await release('new.json', order === 'new-error');
+        await release('old.json', order === 'old-error');
+      }
+      assert.equal(await page.locator('#shift').inputValue(), order === 'new-error' ? '现场编辑' : '新班次');
+      assert.equal(await card.locator('textarea').inputValue(), order === 'new-error' ? '现场备注' : '新班次');
+      assert.equal(await page.locator('#notice').textContent(), order === 'new-error' ? '读取失败：new.json' : '已载入交班单');
+      assert.equal(await page.locator('#import').inputValue(), '');
+      assert.deepEqual(dialogs, [], 'superseded files must not ask to replace current edits');
+      await page.close();
+    });
+  }
+  assert.deepEqual(errors, []);
+});

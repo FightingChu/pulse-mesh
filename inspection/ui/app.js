@@ -6,6 +6,7 @@ const allIds = new Set(data.routes.flatMap(r => r.points.map(p => p.id)));
 let sheet = {version: 1, shift: '', asset: '', entries: {}};
 let current = data.routes[0];
 let dirty = false;
+let importVersion = 0;
 function el(tag, text) { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; return node; }
 function updateProgress() {
   const entries = current.points.map(p => sheet.entries[p.id]);
@@ -105,13 +106,17 @@ function checkedSheet(obj) {
   return {version:1,shift:obj.shift,asset:obj.asset,entries};
 }
 $('import').onchange = async event => {
+  const version = ++importVersion;
   const file=event.target.files[0]; if (!file) return;
   try {
     if (file.size>32*1024*1024) throw Error('交班单超过大小限制');
-    const restored = checkedSheet(JSON.parse(await file.text()));
+    const content = await file.text();
+    if (version !== importVersion) return;
+    const restored = checkedSheet(JSON.parse(content));
     if (dirty && !window.confirm('用载入的交班单替换当前编辑的记录？请先确认交班单已保存。')) return;
     sheet=restored; $('shift').value=sheet.shift; $('asset').value=sheet.asset; dirty=false; navigate(); $('notice').textContent='已载入交班单';
-  } catch (err) { $('notice').textContent=err.message; } finally { event.target.value=''; }
+  } catch (err) { if (version === importVersion) $('notice').textContent=err.message; }
+  finally { if (version === importVersion) event.target.value=''; }
 };
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
 window.addEventListener('hashchange',navigate); navigate();
