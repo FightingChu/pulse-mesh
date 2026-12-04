@@ -339,6 +339,14 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("diagnose sent: 1024 points", retained_run.stdout.splitlines())
         self.assertEqual(cache.read_bytes(), rejected)
         self.assertIn(retained_notice, retained_run.stderr.splitlines())
+        replay_only = subprocess.run(
+            [edge_exe, "--stdin"], input="", cwd=workspace, env=config, capture_output=True,
+            encoding="utf-8", timeout=20, creationflags=creation_flags,
+        )
+        self.assertNotEqual(replay_only.returncode, 0, replay_only.stdout)
+        self.assertIn("cache replay incomplete", replay_only.stderr)
+        self.assertNotIn("input requests:", replay_only.stdout)
+        self.assertEqual(cache.read_bytes(), rejected)
 
 
 if __name__ == "__main__":

@@ -149,6 +149,9 @@ fn forward_input(config: &EdgeConfig, mut input: impl BufRead) -> io::Result<()>
             cached += 1;
         }
     }
+    if forwarded == 0 && cached == 0 && Path::new(&config.cache_path).try_exists()? {
+        return Err(io::Error::other("cache replay incomplete"));
+    }
     println!("input requests: forwarded={forwarded}, cached={cached}");
     Ok(())
 }

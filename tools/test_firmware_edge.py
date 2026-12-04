@@ -147,6 +147,61 @@ class FirmwareEdgePipeTest(unittest.TestCase):
             self.assertEqual(completed.returncode, 2)
             self.assertEqual(requests, [])
 
+    def test_replay_only_failure_preserves_cache_and_returns_failure(self):
+        pending = b'/api/v1/samples\t{"event_id":"pending"}\n'
+        self.cache.write_bytes(pending)
+        with receiver(503) as (address, requests):
+            self.environment["PULSE_CLOUD_ADDR"] = address
+            completed = self.run_edge(b"", "--stdin")
+        self.assertNotEqual(completed.returncode, 0, completed.stdout)
+        self.assertIn(b"cache replay incomplete", completed.stderr)
+        self.assertNotIn(b"input requests:", completed.stdout)
+        self.assertEqual(self.cache.read_bytes(), pending)
+        self.assertEqual(requests, [("/api/v1/samples", b'{"event_id":"pending"}')])
+        with receiver(201) as (address, replayed):
+            self.environment["PULSE_CLOUD_ADDR"] = address
+            completed = self.run_edge(b"", "--stdin")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn(b"cache replay: acknowledged requests=1", completed.stdout)
+        self.assertEqual(replayed, requests)
+        self.assertFalse(self.cache.exists())
+
+    def test_replay_only_rejects_unreadable_or_invalid_cache(self):
+        with receiver(201) as (address, requests):
+            self.environment["PULSE_CLOUD_ADDR"] = address
+            for name, content in (("directory", None), ("invalid-utf8", b"\xff\n"),
+                                  ("unknown-route", b"/admin\t{}\n")):
+                with self.subTest(name=name):
+                    path = self.folder / name
+                    if content is None:
+                        path.mkdir()
+                    else:
+                        path.write_bytes(content)
+                    self.environment["PULSE_CACHE_PATH"] = str(path)
+                    completed = self.run_edge(b"", "--stdin")
+                    self.assertNotEqual(completed.returncode, 0, completed.stdout)
+                    self.assertIn(b"cache replay incomplete", completed.stderr)
+                    self.assertNotIn(b"input requests:", completed.stdout)
+                    if content is None:
+                        self.assertTrue(path.is_dir())
+                    else:
+                        self.assertEqual(path.read_bytes(), content)
+            self.assertEqual(requests, [])
+
+    def test_replay_only_succeeds_without_pending_records(self):
+        with receiver(201) as (address, requests):
+            self.environment["PULSE_CLOUD_ADDR"] = address
+            for empty_file in (False, True):
+                with self.subTest(empty_file=empty_file):
+                    if empty_file:
+                        self.cache.write_bytes(b"")
+                    completed = self.run_edge(b"", "--stdin")
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(completed.stdout.strip(), b"input requests: forwarded=0, cached=0")
+                    self.assertEqual(completed.stderr, b"")
+                    self.assertFalse(self.cache.exists())
+            self.assertEqual(requests, [])
+
     def test_cache_write_failure_is_not_reported_as_success(self):
         self.cache.mkdir()
         with receiver(503) as (address, requests):
