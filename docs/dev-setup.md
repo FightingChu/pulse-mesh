@@ -110,7 +110,7 @@ Invoke-RestMethod "$base/api/v1/alerts?device=$device&include_acked=1"
 
 预期健康检查返回 `ok` / `ready`；诊断为 `bearing_wear`，主频接近 120 Hz；样本和诊断各生成一条严重告警。确认后，样本告警的 `acked` 为 `true`，诊断告警仍待处理。重发同一 `$sampleBody` 或 `$diagnosisBody` 会复用已保存事件。
 
-如需运行 Rust 网关，在终端 C 使用现有 ASCII junction；该网关自行生成模拟数据，尚未从 C++ 模拟器或真实采样板读取数据。
+如需运行 Rust 网关的默认演示，在终端 C 使用现有 ASCII junction；该模式自行生成模拟数据。接入 C++ 主机模拟器使用下方的标准输入管道，真实采样板仍待接入。
 
 ```powershell
 Set-Location 'C:\pulse-mesh-link\edge'
@@ -123,13 +123,42 @@ New-Item -ItemType Directory -Path (Split-Path $env:PULSE_CACHE_PATH) -Force | O
 if ($LASTEXITCODE -ne 0) { throw 'Rust gateway failed' }
 ```
 
-云端确认接收时，网关输出 `forwarded batch samples=...` 和 `diagnose sent: 1024 points`。停掉终端 B 的云端后再运行网关，`cached for retry: batch samples=...` 和 `cached for retry: diagnosis points=1024` 表示对应请求已写入演示缓存。重启云端后再次运行网关，先重放缓存再发送新数据。`cache replay: acknowledged requests=...` 是本次重放获确认的请求数，一批样本和一次诊断各计一个请求。如果重放中途失败，下次仍会从缓存首条重试。服务启动失败时先查看对应终端报错，不要删除原日志或缓存来绕过错误。
+要运行 C++ 到 Rust 的进程管道，先构建两端可执行程序并启动 AI 和云端，再在终端 C 执行。PowerShell 的 `$LASTEXITCODE` 只反映末端网关的退出码；需要同时核对两端退出码时，使用下方进程回归。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$repo = 'E:\项目开发\pulse-mesh'
+$firmware = (Resolve-Path (Join-Path $repo 'firmware\build\pulse_firmware.exe')).Path
+$env:PULSE_CLOUD_ADDR = '127.0.0.1:8080'
+$env:PULSE_CACHE_PATH = Join-Path $env:LOCALAPPDATA 'PulseMesh\demo-cache.jsonl'
+New-Item -ItemType Directory -Path (Split-Path $env:PULSE_CACHE_PATH) -Force | Out-Null
+& $firmware --gateway | & 'C:\pulse-mesh-target\debug\pulse-edge.exe' --stdin
+if ($LASTEXITCODE -ne 0) { throw 'Firmware to edge pipe failed' }
+```
+
+该管道向云端发送 50 条样本和 1 条 1024 点诊断请求。全部确认后输出 `input requests: forwarded=51, cached=0`；首次转发失败时，本次剩余请求直接顺序落盘，全程断网时输出 `input requests: forwarded=0, cached=51`。下次启动先重放缓存；向 `--stdin` 提供空输入可只重放、不生成新样本。输入记录必须带换行，网关拒绝截断尾行。
+
+对应的进程回归使用本机 HTTP 接收端覆盖正常转发、503 后只尝试一次连接并缓存其余记录、逐字节重放、无效输入和缓存写入失败。需要已构建的两个可执行文件：
+
+```powershell
+$repo = 'E:\项目开发\pulse-mesh'
+$python = 'D:\python\uv-python\cpython-3.14.7-windows-x86_64-none\python.exe'
+$env:PULSE_FIRMWARE_EXE = (Resolve-Path (Join-Path $repo 'firmware\build\pulse_firmware.exe')).Path
+$env:PULSE_EDGE_EXE = 'C:\pulse-mesh-target\debug\pulse-edge.exe'
+Set-Location $repo
+& $python -m unittest discover -s tools -p test_firmware_edge.py -v
+if ($LASTEXITCODE -ne 0) { throw 'Firmware edge regression failed' }
+```
+
+默认自行采样模式在云端确认接收时输出 `forwarded batch samples=...` 和 `diagnose sent: 1024 points`。停掉终端 B 的云端后再运行网关，`cached for retry: batch samples=...` 和 `cached for retry: diagnosis points=1024` 表示对应请求已写入演示缓存。重启云端后再次运行网关，先重放缓存再发送新数据。`cache replay: acknowledged requests=...` 是本次重放获确认的请求数，一批样本和一次诊断各计一个请求。如果重放中途失败，下次仍会从缓存首条重试。服务启动失败时先查看对应终端报错，不要删除原日志或缓存来绕过错误。
 
 重放结束时，如果缓存文件仍然存在，网关会在标准错误输出 `cache replay: cache remains at <路径>`。即使本轮新采样已发送成功，也可按该路径找到旧缓存。此提示表示文件仍在磁盘上，不能据此推断还有多少请求待确认。
 
 ## 跨语言链路回归
 
-`tools/test_pipeline.py` 使用实际 Rust 网关、Go 云端可执行程序和 Python AI HTTP 服务，验证 `1e200` 幅值波形的离线缓存、上线重放、诊断告警、告警确认、云端重启恢复和重复事件去重。服务只绑定本机临时端口，缓存与日志使用临时目录；缺少可执行程序或链路失败会直接报错，不跳过验证。Windows 上测试强制终止自己的云端子进程后重启，覆盖同步日志恢复，不代表优雅退出或部署验证。
+`tools/test_pipeline.py` 使用实际 C++ 主机模拟器、Rust 网关、Go 云端可执行程序和 Python AI HTTP 服务，验证 `1e200` 幅值波形的离线缓存、上线重放、诊断告警、告警确认、云端重启恢复和重复事件去重。服务只绑定本机临时端口，缓存与日志使用临时目录；缺少可执行程序或链路失败会直接报错，不跳过验证。Windows 上测试强制终止自己的云端子进程后重启，覆盖同步日志恢复，不代表优雅退出或部署验证。
+
+C++ 模拟器通过真实操作系统管道向 Rust 输入 50 条样本和 1 条诊断请求，云端关闭时先完整缓存。恢复后使用独立数据目录验证全部入库、波形诊断和两条告警；再次重启云端并重复提交原始输入，要求 API 快照、三份日志字节和 AI 调用次数均不变。
 
 回归还启动监听地址不同、数据目录相同的第二个云端进程，要求它因目录锁冲突退出，并核对原进程继续就绪、三份日志字节及 API 快照不变；随后停止原进程并重启，验证进程退出后目录锁可重新获取。
 
@@ -143,6 +172,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Rust gateway failed' }
 
 ```powershell
 $repo = 'E:\项目开发\pulse-mesh'
+$python = 'D:\python\uv-python\cpython-3.14.7-windows-x86_64-none\python.exe'
 $pipelineBuild = Join-Path $env:TEMP ('pulse-pipeline-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $pipelineBuild | Out-Null
 $env:PULSE_CLOUD_EXE = Join-Path $pipelineBuild 'pulse-api.exe'
@@ -155,8 +185,14 @@ $env:CARGO_NET_OFFLINE = 'true'
 cargo build
 if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
 $env:PULSE_EDGE_EXE = 'C:\pulse-mesh-target\debug\pulse-edge.exe'
+Set-Location 'C:\pulse-mesh-link\firmware'
+cmake -S . -B build -G 'MinGW Makefiles'
+if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
+cmake --build build --parallel
+if ($LASTEXITCODE -ne 0) { throw 'Firmware build failed' }
+$env:PULSE_FIRMWARE_EXE = (Resolve-Path build/pulse_firmware.exe).Path
 Set-Location $repo
-python -m unittest discover -s tools -p test_pipeline.py -v
+& $python -m unittest discover -s tools -p test_pipeline.py -v
 if ($LASTEXITCODE -ne 0) { throw 'Pipeline regression failed' }
 ```
 

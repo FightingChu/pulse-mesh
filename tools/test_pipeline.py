@@ -12,6 +12,8 @@ import unittest
 import urllib.error
 import urllib.request
 
+from test_firmware_edge import firmware_pipe
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai" / "app"))
 
 import main as ai
@@ -21,6 +23,7 @@ class PipelineTest(unittest.TestCase):
     def test_offline_replay_and_restart_preserve_large_diagnoses(self):
         cloud_exe = str(Path(os.environ["PULSE_CLOUD_EXE"]).resolve(strict=True))
         edge_exe = str(Path(os.environ["PULSE_EDGE_EXE"]).resolve(strict=True))
+        firmware_exe = str(Path(os.environ["PULSE_FIRMWARE_EXE"]).resolve(strict=True))
         workspace = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="pulse-pipeline-")))
         ai_calls = []
         ai_connections = set()
@@ -74,9 +77,9 @@ class PipelineTest(unittest.TestCase):
         creation_flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-        def run_edge():
+        def run_edge(*arguments, input=None):
             completed = subprocess.run(
-                [edge_exe], cwd=workspace, env=config, capture_output=True,
+                [edge_exe, *arguments], input=input, cwd=workspace, env=config, capture_output=True,
                 encoding="utf-8", timeout=20, creationflags=creation_flags,
             )
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
@@ -146,6 +149,21 @@ class PipelineTest(unittest.TestCase):
         cache.write_bytes(legacy_body + b"\n" + cache.read_bytes())
         pending.insert(0, [b"/api/v1/samples", legacy_body])
 
+        firmware_cache = workspace / "firmware-cache.jsonl"
+        config["PULSE_CACHE_PATH"] = str(firmware_cache)
+        firmware_run = firmware_pipe(firmware_exe, edge_exe, config, workspace)
+        self.assertEqual(firmware_run.returncode, 0, firmware_run.stdout + firmware_run.stderr)
+        self.assertIn("input requests: forwarded=0, cached=51", firmware_run.stdout.splitlines())
+        firmware_wire = firmware_cache.read_bytes()
+        firmware_pending = [line.split(b"\t", 1) for line in firmware_wire.splitlines()]
+        self.assertEqual([route for route, _ in firmware_pending],
+                         [b"/api/v1/samples"] * 50 + [b"/api/v1/diagnose"])
+        firmware_samples = [json.loads(body) for _, body in firmware_pending[:-1]]
+        firmware_diagnosis = json.loads(firmware_pending[-1][1])
+        self.assertEqual(len({item["event_id"] for item in firmware_samples + [firmware_diagnosis]}), 51)
+        self.assertEqual(len(firmware_diagnosis["values"]), 1024)
+        config["PULSE_CACHE_PATH"] = str(cache)
+
         reservation.close()
         cloud = start_cloud("cloud-first.log")
         replay_run = run_edge()
@@ -196,7 +214,7 @@ class PipelineTest(unittest.TestCase):
         for path, content in journals.items():
             self.assertEqual(path.read_bytes(), content, "competing process changed " + path.name)
         stop_cloud(cloud)
-        start_cloud("cloud-restored.log")
+        cloud = start_cloud("cloud-restored.log")
         self.assertEqual(snapshot(), saved)
         restored_journals = {path: path.read_bytes() for path in journals}
         for route, body in pending:
@@ -218,6 +236,49 @@ class PipelineTest(unittest.TestCase):
         for path, content in restored_journals.items():
             self.assertEqual(path.read_bytes(), content, "retry after restart changed " + path.name)
         self.assertEqual(ai_calls, ["/spectrum", "/spectrum"], "duplicate diagnosis reached AI after restart")
+
+        stop_cloud(cloud)
+        config["PULSE_DATA_DIR"] = str(workspace / "firmware-data")
+        cloud = start_cloud("cloud-firmware.log")
+        config["PULSE_CACHE_PATH"] = str(firmware_cache)
+        replayed = run_edge("--stdin", input="")
+        self.assertIn("cache replay: acknowledged requests=51", replayed.stdout.splitlines())
+        self.assertIn("input requests: forwarded=0, cached=0", replayed.stdout.splitlines())
+        self.assertFalse(firmware_cache.exists())
+        firmware_saved = snapshot()
+        self.assertEqual(len(firmware_saved["samples"]), 50)
+        self.assertEqual(len(firmware_saved["diagnoses"]), 1)
+        self.assertEqual(len(firmware_saved["alerts"]), 2)
+        stored_samples = {item["event_id"]: item for item in firmware_saved["samples"]}
+        for source in firmware_samples:
+            for field, value in source.items():
+                self.assertEqual(stored_samples[source["event_id"]][field], value)
+        result = next(item for item in firmware_saved["diagnoses"]
+                      if item["event_id"] == firmware_diagnosis["event_id"])
+        self.assertEqual(result["device_id"], "motor-01")
+        self.assertEqual(result["fault"], "bearing_wear")
+        self.assertAlmostEqual(result["dominant_hz"], 25.0, delta=1.0)
+        self.assertGreater(result["high_band"], 0.25)
+        firmware_alerts = {item["event_id"]: item for item in firmware_saved["alerts"]}
+        self.assertEqual(firmware_alerts[firmware_samples[42]["event_id"]]["level"], "critical")
+        self.assertEqual(firmware_alerts[firmware_diagnosis["event_id"]]["metric"], "fault:bearing_wear")
+        self.assertEqual(ai_calls, ["/spectrum"] * 3)
+        firmware_journals = {path: path.read_bytes() for path in (workspace / "firmware-data").glob("*.jsonl")}
+        self.assertEqual({path.name for path in firmware_journals},
+                         {"samples.jsonl", "diagnoses.jsonl", "alerts.jsonl"})
+        stop_cloud(cloud)
+        cloud = start_cloud("cloud-firmware-restored.log")
+        retried = run_edge("--stdin", input=firmware_wire.decode("utf-8"))
+        self.assertIn("input requests: forwarded=51, cached=0", retried.stdout.splitlines())
+        self.assertEqual(snapshot(), firmware_saved)
+        self.assertFalse(firmware_cache.exists())
+        self.assertEqual(ai_calls, ["/spectrum"] * 3, "duplicate firmware diagnosis reached AI")
+        for path, content in firmware_journals.items():
+            self.assertEqual(path.read_bytes(), content, "firmware retry changed " + path.name)
+        stop_cloud(cloud)
+        config["PULSE_DATA_DIR"] = str(workspace / "data")
+        start_cloud("cloud-original-restored.log")
+        config["PULSE_CACHE_PATH"] = str(cache)
 
         for rate, reported in ((240.009, 120.0), (240.011, 120.01), (240.03, 120.02), (1000, 500.0)):
             with self.subTest(nyquist_sample_rate=rate):

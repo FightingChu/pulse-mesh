@@ -10,7 +10,7 @@ This project is sponsored by the [ApophisCode](https://www.apophiscode.com) Seed
 
 工业设备健康监测：振动 / 温度 / 电流 -> 边缘判断 -> 云端聚合 -> 手机告警。
 
-目标架构：ESP32 节点(C++) -> Rust 网关 -> Go 云端(K8s) -> Python AI -> Flutter App。目前 C++ 为主机模拟器，Rust 自行生成遥测和波形；真实 ESP32 采样接入待完成。
+目标架构：ESP32 节点(C++) -> Rust 网关 -> Go 云端(K8s) -> Python AI -> Flutter App。目前 C++ 主机模拟器可通过标准输入管道接入 Rust 网关；Rust 也保留自行生成遥测和波形的默认模式，真实 ESP32 采样接入待完成。
 
 仓库：[GitHub](https://github.com/FightingChu/pulse-mesh) | [Gitee](https://gitee.com/cwyay/pulse-mesh)
 
@@ -39,7 +39,8 @@ This project is sponsored by the [ApophisCode](https://www.apophiscode.com) Seed
 - `mobile/android/` Android INTERNET 权限与网络安全配置；debug 仅允许模拟器访问 `10.0.2.2` 明文 HTTP，release 默认要求 HTTPS
 - `infra/` docker-compose + K8s Deployment
 - `tools/verify.ps1` 本机基础检查脚本；完整检查范围见下方说明
-- `tools/test_pipeline.py` 实际 Rust → Go → Python 链路、离线重放与重启恢复回归
+- `tools/test_pipeline.py` 实际 C++ → Rust → Go → Python 链路、离线重放与重启恢复回归
+- `tools/test_firmware_edge.py` 固件管道转发、输入边界和缓存失败回归
 - `docs/dev-setup.md` 工具链安装 + 中文路径坑
 
 ## 跑起来

@@ -1,6 +1,6 @@
 # 固件算法与主机模拟器
 
-`pulse_firmware` 是主机端模拟程序，输出遥测 JSON 行并调用频谱算法；尚未接入真实 ESP32 采样驱动。
+`pulse_firmware` 是主机端模拟程序，输出遥测 JSON 行并调用频谱算法；尚未接入真实 ESP32 采样驱动。默认模式输出可读的样本和频谱记录；`--gateway` 模式输出带路由的请求行，可直接通过标准输入交给 Rust 网关。
 
 每次运行通过标准库 `std::random_device` 生成批次前缀，遥测 `event_id` 再附加采样序号，频谱记录使用独立后缀。同一条输出重传应保留原始 ID；重新采样生成新 ID。板端移植时需要用硬件提供的启动标识/随机源替换主机模拟器逻辑。
 
@@ -40,3 +40,5 @@ python -m unittest discover -s test -p test_output.py -v
 ```
 
 主机模拟器将 50 条遥测和 1 条频谱摘要写入标准输出，成功刷新后以 0 退出。管道接收端提前关闭等输出错误会使进程以非零状态退出，采集脚本可据此判断本次输出失败。输出回归覆盖断管退出、JSON 解析、事件 ID 唯一性，以及第 43 条采样的 `critical` 等级。MinGW 中文路径问题的处理见 `../docs/dev-setup.md`。
+
+网关模式将 50 条 `/api/v1/samples` 请求和 1 条 `/api/v1/diagnose` 请求写成 `路由<TAB>JSON` 行；Rust 网关的 `--stdin` 模式逐行转发这些请求，失败时复用离线缓存。两端的真实进程管道回归位于 `tools/test_firmware_edge.py`。
