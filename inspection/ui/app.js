@@ -93,7 +93,7 @@ $('export').onclick = () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'}));
   const a = el('a'); a.href = url; a.download = 'pulse-inspection-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
   document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
-  dirty = false; $('notice').textContent = '已请求下载交班单，请在下载目录确认文件。';
+  $('notice').textContent = '已请求下载交班单，请在下载目录确认文件。';
 };
 function checkedSheet(obj) {
   if (!obj || obj.version!==1 || typeof obj.shift!=='string' || typeof obj.asset!=='string' || obj.shift.length>160 || obj.asset.length>160 || !obj.entries || Array.isArray(obj.entries) || typeof obj.entries!=='object') throw Error('交班单格式错误');
@@ -109,7 +109,7 @@ $('import').onchange = async event => {
   try {
     if (file.size>32*1024*1024) throw Error('交班单超过大小限制');
     const restored = checkedSheet(JSON.parse(await file.text()));
-    if (dirty && !window.confirm('用载入的交班单替换当前未导出的记录？')) return;
+    if (dirty && !window.confirm('用载入的交班单替换当前编辑的记录？请先确认交班单已保存。')) return;
     sheet=restored; $('shift').value=sheet.shift; $('asset').value=sheet.asset; dirty=false; navigate(); $('notice').textContent='已载入交班单';
   } catch (err) { $('notice').textContent=err.message; } finally { event.target.value=''; }
 };
