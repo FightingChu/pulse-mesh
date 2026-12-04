@@ -53,6 +53,16 @@ def stamp(record, name):
     return value.astimezone(dt.timezone.utc).isoformat(timespec='microseconds').replace('+00:00', remainder + 'Z')
 
 
+def elapsed_seconds(end, start):
+    if end is None or start is None:
+        return None
+    # Imported timestamps are UTC with nine fractional digits; round only the difference.
+    delta = dt.datetime.fromisoformat(end[:19]) - dt.datetime.fromisoformat(start[:19])
+    nanos = (delta.days * 86400 + delta.seconds) * 1_000_000_000 + int(end[20:29]) - int(start[20:29])
+    millis = (abs(nanos) + 500_000) // 1_000_000
+    return (millis if nanos >= 0 else -millis) / 1000
+
+
 def sample(db, obj):
     db.execute('INSERT INTO samples VALUES(?,?,?,?,?,?,?)', (text(obj,'device_id'),text(obj,'event_id',''),text(obj,'metric'),number(obj,'value'),text(obj,'level',''),number(obj,'temp_c',True),stamp(obj,'ts')))
 
@@ -84,6 +94,7 @@ def load_copy(directory):
     db = sqlite3.connect(':memory:')
     try:
         db.create_aggregate('finite_mean', 1, FiniteMean)
+        db.create_function('elapsed_seconds', 2, elapsed_seconds, deterministic=True)
         db.executescript('''
             CREATE TABLE samples(device TEXT,event TEXT,metric TEXT,value REAL,level TEXT,temp REAL,ts TEXT);
             CREATE TABLE diagnoses(device TEXT,event TEXT,fault TEXT,hz REAL,peak REAL,low REAL,mid REAL,high REAL,ts TEXT);

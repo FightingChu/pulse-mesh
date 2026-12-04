@@ -1,6 +1,7 @@
 import hashlib
 import json
 from contextlib import closing
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 import subprocess
 import sys
@@ -98,6 +99,58 @@ class WorkbenchTest(unittest.TestCase):
         self.assertNotIn(value, page)
         embedded = page.split('id="dataset">',1)[1].split('</script>',1)[0]
         self.assertEqual(json.loads(embedded)['device'],value)
+
+    def test_duration_reports_round_the_elapsed_nanoseconds(self):
+        cases = [
+            ('down', '2026-12-04T06:54:51.097091500Z', '2026-12-04T06:54:51.111502900Z', '0.0144114'),
+            ('up', '2026-12-04T06:54:51.128710400Z', '2026-12-04T06:54:51.143254600Z', '0.0145442'),
+            ('below-half', '2026-12-04T00:00:00.123456900Z', '2026-12-04T00:00:00.123956899Z', '0.000499999'),
+            ('half', '2026-12-04T00:00:00.123456900Z', '2026-12-04T00:00:00.123956900Z', '0.0005'),
+            ('day', '2026-12-04T23:59:59.9998Z', '2026-12-05T00:00:00.0002Z', '0.0004'),
+            ('zone', '2026-12-04T08:00:00.0970915+08:00', '2026-12-03T19:00:00.1115029-05:00', '0.0144114'),
+            ('whole', '2026-12-04T00:00:00Z', '2026-12-04T00:00:05Z', '5'),
+            ('equal', '2026-12-04T00:00:00.123456789Z', '2026-12-04T00:00:00.123456789Z', '0'),
+        ]
+        samples, alerts, expected = [], [], {}
+        for device, start, end, seconds in cases:
+            samples.extend({**self.sample, 'device_id': device, 'event_id': event, 'ts': ts}
+                           for event, ts in [('start', start), ('end', end)])
+            for suffix, created, acked, duration in [('', start, end, Decimal(seconds)),
+                                                     ('-backward', end, start, -Decimal(seconds))]:
+                identity = device + suffix
+                alerts.extend([
+                    dict(type='create', alert={**self.alert, 'id': identity, 'device_id': identity, 'created_at': created}),
+                    dict(type='ack', id=identity, seen_at=acked),
+                ])
+                expected[identity] = float(duration.quantize(Decimal('0.001'), rounding=ROUND_HALF_UP))
+        alerts.extend([dict(type='create', alert={**self.alert, 'id':'missing', 'device_id':'missing'}),
+                       dict(type='ack', id='missing')])
+        self.write('samples', samples)
+        self.write('alerts', alerts)
+        hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+        with closing(load_copy(self.folder)) as db:
+            for device, _, _, _ in cases:
+                with self.subTest(report='sample-gaps', device=device):
+                    row, = run_report(db, self.reports['sample-gaps'], device)['rows']
+                    self.assertEqual(row[4], expected[device])
+            for device, duration in expected.items():
+                with self.subTest(report='ack-turnaround', device=device):
+                    row, = run_report(db, self.reports['ack-turnaround'], device)['rows']
+                    self.assertEqual(row[-1], duration)
+            missing, = run_report(db, self.reports['ack-turnaround'], 'missing')['rows']
+            self.assertEqual(missing[-2:], (None, None))
+        output = self.folder / 'durations.html'
+        subprocess.run([sys.executable, str(ROOT/'workbench.py'), '--journals', str(self.folder),
+                        '--output', str(output)], capture_output=True, check=True)
+        embedded = output.read_text(encoding='utf-8').split('id="dataset">', 1)[1].split('</script>', 1)[0]
+        reports = json.loads(embedded)['reports']
+        self.assertEqual({row[0]: row[-1] for row in reports['ack-turnaround']['rows']}, {**expected, 'missing': None})
+        self.assertEqual({row[0]: row[4] for row in reports['sample-gaps']['rows']},
+                         {device: expected[device] for device, _, _, _ in cases})
+        for report in ['ack-turnaround', 'sample-gaps']:
+            devices = [row[0] for row in reports[report]['rows']]
+            self.assertLess(devices.index('up'), devices.index('down'))
+        self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest()==digest for p,digest in hashes.items()))
 
     def test_finite_means_survive_large_values_and_cancellation(self):
         maximum = sys.float_info.max
