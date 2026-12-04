@@ -42,23 +42,46 @@ def number(record, name, optional=False):
     return float(value)
 
 
+def shifted_time(source):
+    boundary = source.index('-', 1)
+    cycles, year = divmod(int(source[:boundary]) - 2000, 400)
+    return dt.datetime.fromisoformat(f'{year + 2000:04d}' + source[boundary:]), cycles
+
+
+def compare_timestamps(left, right):
+    def key(value):
+        boundary = value.index('-', 1)
+        return int(value[:boundary]), value[boundary:]
+    left_key, right_key = key(left), key(right)
+    return (left_key > right_key) - (left_key < right_key)
+
+
 def stamp(record, name):
     source = text(record, name)
-    value = dt.datetime.fromisoformat(source)
+    if source[11:13] == '24':
+        raise ValueError(f'{name} 小时需要在 00..23 范围内')
+    # A 400-year Gregorian cycle preserves leap days while keeping datetime in range.
+    value, cycles = shifted_time(source)
     if value.tzinfo is None:
         raise ValueError(f'{name} 缺少时区')
     # datetime truncates the sub-microsecond digits in Go's journal timestamps.
     fraction = re.search(r'[.,](\d+)(?:Z|[+-]\d{2}:\d{2})$', source)
     remainder = fraction.group(1)[6:9].ljust(3, '0') if fraction else '000'
-    return value.astimezone(dt.timezone.utc).isoformat(timespec='microseconds').replace('+00:00', remainder + 'Z')
+    utc = value.astimezone(dt.timezone.utc)
+    year = utc.year + cycles * 400
+    prefix = f'{year:05d}' if year < 0 else f'{year:04d}'
+    return prefix + utc.isoformat(timespec='microseconds')[4:].replace('+00:00', remainder + 'Z')
 
 
 def elapsed_seconds(end, start):
     if end is None or start is None:
         return None
     # Imported timestamps are UTC with nine fractional digits; round only the difference.
-    delta = dt.datetime.fromisoformat(end[:19]) - dt.datetime.fromisoformat(start[:19])
-    nanos = (delta.days * 86400 + delta.seconds) * 1_000_000_000 + int(end[20:29]) - int(start[20:29])
+    end_value, end_cycles = shifted_time(end)
+    start_value, start_cycles = shifted_time(start)
+    delta = end_value.replace(microsecond=0) - start_value.replace(microsecond=0)
+    days = delta.days + (end_cycles - start_cycles) * 146097
+    nanos = (days * 86400 + delta.seconds) * 1_000_000_000 + int(end.rsplit('.', 1)[1][:-1]) - int(start.rsplit('.', 1)[1][:-1])
     millis = (abs(nanos) + 500_000) // 1_000_000
     return (millis if nanos >= 0 else -millis) / 1000
 
@@ -95,10 +118,11 @@ def load_copy(directory):
     try:
         db.create_aggregate('finite_mean', 1, FiniteMean)
         db.create_function('elapsed_seconds', 2, elapsed_seconds, deterministic=True)
+        db.create_collation('timestamp', compare_timestamps)
         db.executescript('''
-            CREATE TABLE samples(device TEXT,event TEXT,metric TEXT,value REAL,level TEXT,temp REAL,ts TEXT);
-            CREATE TABLE diagnoses(device TEXT,event TEXT,fault TEXT,hz REAL,peak REAL,low REAL,mid REAL,high REAL,ts TEXT);
-            CREATE TABLE alerts(id TEXT PRIMARY KEY,device TEXT,event TEXT,metric TEXT,level TEXT,value REAL,message TEXT,ts TEXT,acked INTEGER,acked_at TEXT);
+            CREATE TABLE samples(device TEXT,event TEXT,metric TEXT,value REAL,level TEXT,temp REAL,ts TEXT COLLATE timestamp);
+            CREATE TABLE diagnoses(device TEXT,event TEXT,fault TEXT,hz REAL,peak REAL,low REAL,mid REAL,high REAL,ts TEXT COLLATE timestamp);
+            CREATE TABLE alerts(id TEXT PRIMARY KEY,device TEXT,event TEXT,metric TEXT,level TEXT,value REAL,message TEXT,ts TEXT COLLATE timestamp,acked INTEGER,acked_at TEXT COLLATE timestamp);
         ''')
         for name, consume in [('samples',sample),('diagnoses',diagnosis),('alerts',alert)]:
             path = directory / f'{name}.jsonl'

@@ -100,6 +100,62 @@ class WorkbenchTest(unittest.TestCase):
         embedded = page.split('id="dataset">',1)[1].split('</script>',1)[0]
         self.assertEqual(json.loads(embedded)['device'],value)
 
+    def test_go_timestamp_year_boundaries_remain_ordered_in_reports(self):
+        cases = [
+            ('early', '0000-01-01T00:00:00.123456789+23:59', '-0001-12-31T00:01:00.123456789Z'),
+            ('zero', '0000-01-01T00:00:00Z', '0000-01-01T00:00:00.000000000Z'),
+            ('leap', '0000-02-29T12:00:00.123456789Z', '0000-02-29T12:00:00.123456789Z'),
+            ('offset', '0001-01-01T00:00:00+23:59', '0000-12-31T00:01:00.000000000Z'),
+            ('last', '9999-12-31T23:59:59Z', '9999-12-31T23:59:59.000000000Z'),
+            ('late', '9999-12-31T23:59:59.123456789-23:59', '10000-01-01T23:58:59.123456789Z'),
+        ]
+        self.write('samples', [{**self.sample, 'event_id':event, 'ts':source, 'temp_c':20}
+                               for event, source, _ in reversed(cases)])
+        self.write('diagnoses', [dict(device_id='motor', event_id=event, fault='normal', dominant_hz=25,
+                                     peak_amplitude=1, low_band=0, mid_band=1, high_band=0, diagnosed_at=source)
+                                 for event, source, _ in reversed(cases)])
+        alerts = [dict(type='create', alert={**self.alert, 'id':event, 'event_id':event, 'created_at':source})
+                  for event, source, _ in reversed(cases)]
+        alerts.extend([dict(type='ack', id='early', seen_at=cases[1][1]),
+                       dict(type='ack', id='last', seen_at=cases[-1][1]),
+                       dict(type='ack', id='late', seen_at=cases[-2][1])])
+        self.write('alerts', alerts)
+        hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+        with closing(load_copy(self.folder)) as db:
+            actual = {key: run_report(db, report, 'motor') for key, report in self.reports.items()}
+        for key in ['sample-last', 'diagnosis-latest']:
+            self.assertEqual(actual[key]['rows'][0][-2:], (cases[-1][2], 'late'))
+        self.assertEqual(actual['inventory']['rows'][0][-2:], (cases[0][2], cases[-1][2]))
+        self.assertEqual(actual['temperature-range']['rows'][0][-1], cases[-1][2])
+        self.assertEqual([row[-1] for row in actual['critical-samples']['rows']],
+                         [event for event, _, _ in reversed(cases)])
+        for key, column in [('daily-counts', 1), ('daily-range', 2), ('alert-daily', 1)]:
+            self.assertEqual([row[column] for row in actual[key]['rows']],
+                             [timestamp.split('T')[0] for _, _, timestamp in reversed(cases)])
+        gaps = {row[-1]: row[4] for row in actual['sample-gaps']['rows']}
+        self.assertEqual(gaps['zero'], 86339.877)
+        self.assertEqual(gaps['late'], 86340.123)
+        acknowledgments = {row[1]: row[-1] for row in actual['ack-turnaround']['rows']}
+        self.assertEqual(acknowledgments, {'early':86339.877, 'last':86340.123, 'late':-86340.123})
+        output = self.folder/'year-boundaries.html'
+        subprocess.run([sys.executable, str(ROOT/'workbench.py'), '--journals', str(self.folder),
+                        '--output', str(output)], capture_output=True, check=True)
+        embedded = output.read_text(encoding='utf-8').split('id="dataset">', 1)[1].split('</script>', 1)[0]
+        self.assertEqual(json.loads(embedded)['reports'], json.loads(json.dumps(actual)))
+        self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest()==digest for p,digest in hashes.items()))
+
+    def test_invalid_calendar_dates_are_rejected_without_changing_logs(self):
+        for timestamp in ['0000-02-30T00:00:00Z', '0100-02-29T00:00:00Z',
+                          '0000-13-01T00:00:00Z', '0000-01-01T00:00:00',
+                          '9999-12-31T24:00:00Z', '2026-02-29T00:00:00Z']:
+            with self.subTest(timestamp=timestamp):
+                self.write('samples', [{**self.sample, 'ts':timestamp}])
+                path = self.folder/'samples.jsonl'
+                original = path.read_bytes()
+                with self.assertRaisesRegex(ValueError, r'samples\.jsonl:1:'):
+                    load_copy(self.folder)
+                self.assertEqual(path.read_bytes(), original)
+
     def test_duration_reports_round_the_elapsed_nanoseconds(self):
         cases = [
             ('down', '2026-12-04T06:54:51.097091500Z', '2026-12-04T06:54:51.111502900Z', '0.0144114'),
