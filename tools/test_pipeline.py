@@ -331,6 +331,51 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(next(item for item in current["diagnoses"] if item["event_id"] == event_id), result)
                 self.assertEqual(len(current["alerts"]), len(previous["alerts"]) + (fault != "normal"))
 
+        original_config = config.copy()
+        for amplitude in ("1e-6", "1e-200", "0"):
+            with self.subTest(transport_amplitude=amplitude):
+                small_cache = workspace / ("small-" + amplitude + ".jsonl")
+                device = "small-" + amplitude
+                with socket.socket() as offline:
+                    offline.bind(("127.0.0.1", 0))
+                    config.update(
+                        PULSE_CLOUD_ADDR="%s:%d" % offline.getsockname(),
+                        PULSE_CACHE_PATH=str(small_cache), PULSE_EDGE_DEVICE_ID=device,
+                        PULSE_ROTATION_HZ="0", PULSE_BEARING_AMPLITUDE=amplitude,
+                    )
+                    run_edge()
+                pending_small = [line.split(b"\t", 1) for line in small_cache.read_bytes().splitlines()]
+                self.assertEqual([route for route, _ in pending_small],
+                                 [b"/api/v1/samples/batch", b"/api/v1/diagnose"])
+                small_waveform = json.loads(pending_small[-1][1])
+                self.assertLessEqual(len(pending_small[-1][1]), 128 * 1024)
+                self.assertEqual(len(small_waveform["values"]), 1024)
+                if amplitude == "0":
+                    self.assertEqual(small_waveform["values"], [0.0] * 1024)
+                else:
+                    self.assertGreater(sum(value != 0 for value in small_waveform["values"]), 1000)
+                    self.assertGreater(max(small_waveform["values"]) / float(amplitude), 0.99)
+                config["PULSE_CLOUD_ADDR"] = cloud_address
+                previous_calls = len(ai_calls)
+                replay = run_edge("--stdin", input="")
+                self.assertIn("cache replay: acknowledged requests=2", replay.stdout.splitlines())
+                self.assertFalse(small_cache.exists())
+                diagnosis, = request("/api/v1/diagnoses?device=" + device)[1]
+                expected_fault = "normal" if amplitude == "0" else "bearing_wear"
+                self.assertEqual(diagnosis["fault"], expected_fault)
+                self.assertEqual(diagnosis["event_id"], small_waveform["event_id"])
+                self.assertEqual(diagnosis["dominant_hz"], 0 if amplitude == "0" else 120.12)
+                self.assertEqual(diagnosis["high_band"], 0 if amplitude == "0" else 1.0)
+                diagnosis_alerts = [item for item in request("/api/v1/alerts?device=" + device)[1]
+                                    if item["metric"].startswith("fault:")]
+                self.assertEqual(len(diagnosis_alerts), 0 if amplitude == "0" else 1)
+                self.assertEqual(len(ai_calls), previous_calls + 1)
+                _, duplicate = request("/api/v1/diagnose", pending_small[-1][1])
+                self.assertTrue(duplicate["duplicate"])
+                self.assertEqual(duplicate["diagnosis"], diagnosis)
+                self.assertEqual(len(ai_calls), previous_calls + 1)
+        config.update(original_config)
+
         # The cloud rejects this old sample (missing metric) while accepting live requests.
         rejected = b'/api/v1/samples\t{"device_id":"old-motor","event_id":"pending","value":1}\n'
         cache.write_bytes(rejected)

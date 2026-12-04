@@ -320,7 +320,7 @@ pub fn diagnose_body(
     let encoded: Vec<String> = values
         .iter()
         .map(|v| {
-            if v.abs() >= 1e16 {
+            if v.abs() >= 1e16 || (*v != 0.0 && v.abs() < 0.0001) {
                 format!("{v:e}")
             } else {
                 format!("{v:.4}")

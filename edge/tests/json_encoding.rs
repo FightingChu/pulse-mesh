@@ -75,6 +75,45 @@ fn diagnosis_large_numbers_round_trip_at_notation_boundary() {
 }
 
 #[test]
+fn diagnosis_small_numbers_survive_four_decimal_resolution() {
+    let values = [
+        0.0,
+        -0.0,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        -f64::MIN_POSITIVE,
+        1e-200,
+        -1e-200,
+        1e-6,
+        -1e-6,
+        0.0001_f64.next_down(),
+        -0.0001_f64.next_down(),
+        0.0001,
+        -0.0001,
+        0.5,
+        -0.5,
+    ];
+    let body = diagnose_body("small-waveform", "motor-01", &values, 1000.0, 0.0);
+    let numbers = body
+        .split_once("\"values\":[")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    let decoded: Vec<f64> = numbers
+        .split(',')
+        .map(|number| number.parse().unwrap())
+        .collect();
+    assert_eq!(decoded.len(), values.len());
+    for (actual, expected) in decoded.iter().zip(values) {
+        assert_eq!(actual.to_bits(), expected.to_bits(), "sample={expected}");
+    }
+    assert!(body.len() <= 128 * 1024);
+}
+
+#[test]
 fn json_strings_escape_every_ascii_control_character() {
     let expected = [
         r"\u0000", r"\u0001", r"\u0002", r"\u0003", r"\u0004", r"\u0005", r"\u0006", r"\u0007",
