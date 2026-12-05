@@ -1,19 +1,22 @@
+import errno
 import hashlib
+import io
 import json
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from catalog import load_catalog
 from journal import load_copy
 from reports import load_reports, run_report
-from workbench import render
+from workbench import main, render
 
 
 class WorkbenchTest(unittest.TestCase):
@@ -253,6 +256,65 @@ class WorkbenchTest(unittest.TestCase):
         existing = output.read_bytes()
         self.assertNotEqual(subprocess.run(command, capture_output=True).returncode,0)
         self.assertEqual(output.read_bytes(), existing)
+
+    def test_failed_output_write_or_close_removes_only_its_own_file(self):
+        original_open = Path.open
+        hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+        for failure in ('write', 'close', 'replaced'):
+            with self.subTest(failure=failure):
+                output = self.folder / f'failed-{failure}.html'
+                partial = self.folder / f'partial-{failure}.html'
+                replacement = b'another process owns this file'
+
+                class FailingOutput:
+                    def __init__(self, stream):
+                        self.stream = stream
+
+                    def __enter__(self):
+                        return self
+
+                    def fileno(self):
+                        return self.stream.fileno()
+
+                    def write(self, page):
+                        if failure == 'write':
+                            self.stream.write(page[:64])
+                            self.stream.flush()
+                            raise OSError(errno.ENOSPC, 'simulated disk full')
+                        return self.stream.write(page)
+
+                    def __exit__(self, *args):
+                        self.stream.close()
+                        if failure == 'replaced':
+                            output.rename(partial)
+                            output.write_bytes(replacement)
+                        if failure != 'write':
+                            raise OSError(errno.ENOSPC, 'simulated disk full')
+
+                def open_file(path, *args, **kwargs):
+                    stream = original_open(path, *args, **kwargs)
+                    if path == output and args and args[0] == 'x':
+                        return FailingOutput(stream)
+                    return stream
+
+                arguments = ['--journals', str(self.folder), '--output', str(output)]
+                stdout = io.StringIO()
+                with patch.object(Path, 'open', open_file), redirect_stdout(stdout):
+                    with self.assertRaisesRegex(OSError, 'simulated disk full'):
+                        main(arguments)
+                self.assertEqual(stdout.getvalue(), '')
+                if failure == 'replaced':
+                    self.assertEqual(output.read_bytes(), replacement)
+                    self.assertTrue(partial.exists())
+                else:
+                    self.assertFalse(output.exists())
+                    with redirect_stdout(stdout):
+                        main(arguments)
+                    page = output.read_text(encoding='utf-8')
+                    self.assertTrue(page.rstrip().endswith('</html>'))
+                    embedded = page.split('id="dataset">', 1)[1].split('</script>', 1)[0]
+                    self.assertEqual(set(json.loads(embedded)['reports']), set(self.reports))
+        self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in hashes.items()))
 
     def test_empty_device_scope_is_rejected_instead_of_meaning_all_devices(self):
         command = [sys.executable, '-X', 'utf8', str(ROOT/'workbench.py')]

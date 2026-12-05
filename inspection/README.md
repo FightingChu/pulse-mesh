@@ -4,6 +4,8 @@
 
 从仓库根目录运行，使用已安装的 Python 3.14。输出参数须指向一个新文件。
 
+写入或关闭输出文件失败时，程序会报错，并在文件身份仍与本次新建文件一致时尝试清理，方便排除故障后用相同路径重试。已有文件仍拒绝覆盖；若清理也失败，原写入错误继续上报，残留文件需要检查后另行处理。
+
 ```powershell
 $python = 'D:\python\uv-python\cpython-3.14.7-windows-x86_64-none\python.exe'
 & $python inspection/workbench.py --output "$env:TEMP\pulse-shift.html"

@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -37,8 +38,19 @@ def main(argv=None):
         with closing(load_copy(args.journals)) as db:
             results = {key: run_report(db, report, args.device) for key, report in reports.items()}
     page = render(dict(routes=routes, reports=results, device=args.device or '全部设备'))
-    with args.output.open('x', encoding='utf-8', newline='\n') as stream:
-        stream.write(page)
+    created = None
+    try:
+        with args.output.open('x', encoding='utf-8', newline='\n') as stream:
+            created = os.fstat(stream.fileno())
+            stream.write(page)
+    except OSError:
+        if created is not None:
+            try:
+                if os.path.samestat(created, args.output.lstat()):
+                    args.output.unlink()
+            except OSError:
+                pass  # Keep the original write error if cleanup also fails.
+        raise
     print(f'{args.output}  路线 {len(routes)}  检查点 {sum(len(r["points"]) for r in routes)}  报表 {len(results)}')
 
 
