@@ -101,7 +101,7 @@ def alert(db, record):
     if kind == 'dedup' and text(record, 'event_key'):
         return
     if kind == 'ack':
-        changed = db.execute('UPDATE alerts SET acked=1,acked_at=COALESCE(acked_at,?) WHERE id=?', (stamp(record,'seen_at') if record.get('seen_at') else None, text(record,'id')))
+        changed = db.execute('UPDATE alerts SET acked=1,acked_at=COALESCE(acked_at,?) WHERE id=?', (stamp(record,'seen_at') if record.get('seen_at') is not None else None, text(record,'id')))
         if not changed.rowcount:
             raise ValueError('确认记录找不到对应的创建记录，请提供完整副本')
         return
@@ -111,7 +111,7 @@ def alert(db, record):
     acked = obj.get('acked', False)
     if not isinstance(acked, bool):
         raise ValueError('acked 应为布尔值')
-    db.execute('INSERT INTO alerts VALUES(?,?,?,?,?,?,?,?,?,?)', (text(obj,'id'),text(obj,'device_id'),text(obj,'event_id',''),text(obj,'metric'),text(obj,'level'),number(obj,'value'),text(obj,'message',''),stamp(obj,'created_at'),acked,stamp(obj,'acked_at') if obj.get('acked_at') else None))
+    db.execute('INSERT INTO alerts VALUES(?,?,?,?,?,?,?,?,?,?)', (text(obj,'id'),text(obj,'device_id'),text(obj,'event_id',''),text(obj,'metric'),text(obj,'level'),number(obj,'value'),text(obj,'message',''),stamp(obj,'created_at'),acked,stamp(obj,'acked_at') if obj.get('acked_at') is not None else None))
 
 
 def load_copy(directory):

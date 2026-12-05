@@ -245,6 +245,41 @@ class WorkbenchTest(unittest.TestCase):
             self.assertLess(devices.index('up'), devices.index('down'))
         self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest()==digest for p,digest in hashes.items()))
 
+    def test_optional_ack_times_reject_false_values_but_preserve_unknown_times(self):
+        path = self.folder/'alerts.jsonl'
+        for field, line in [('seen_at', 2), ('acked_at', 1)]:
+            def records(fields):
+                if field == 'seen_at':
+                    return [dict(type='create', alert=self.alert), dict(type='ack', id='a1', **fields)]
+                return [dict(type='create', alert={**self.alert, 'acked': True, **fields})]
+
+            for index, invalid in enumerate([False, 0, '', [], {}]):
+                with self.subTest(field=field, invalid=invalid):
+                    self.write('alerts', records({field: invalid}))
+                    hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+                    with self.assertRaisesRegex(ValueError, rf'alerts\.jsonl:{line}: {field}'):
+                        load_copy(self.folder)
+                    output = self.folder/f'{field}-invalid-{index}.html'
+                    result = subprocess.run([sys.executable, '-X', 'utf8', str(ROOT/'workbench.py'),
+                                             '--journals', str(self.folder), '--output', str(output)],
+                                            capture_output=True, text=True, encoding='utf-8')
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f'alerts.jsonl:{line}: {field}', result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertFalse(output.exists())
+                    self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in hashes.items()))
+
+            for fields in [{}, {field: None}, {field: '2026-12-02T00:00:05.123456789Z'}]:
+                with self.subTest(field=field, valid=fields):
+                    self.write('alerts', records(fields))
+                    original = path.read_bytes()
+                    with closing(load_copy(self.folder)) as db:
+                        row, = run_report(db, self.reports['ack-turnaround'], 'motor')['rows']
+                        expected = (fields[field], 5.123) if fields.get(field) else (None, None)
+                        self.assertEqual(row[-2:], expected)
+                        self.assertEqual(run_report(db, self.reports['alerts-open'], 'motor')['rows'], [])
+                    self.assertEqual(path.read_bytes(), original)
+
     def test_finite_means_survive_large_values_and_cancellation(self):
         maximum = sys.float_info.max
         tiny = float.fromhex('0x0.0000000000001p-1022')
