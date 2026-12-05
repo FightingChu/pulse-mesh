@@ -49,6 +49,8 @@ textarea{height:auto}
 textarea,select,input{border:0}
 .point a{display:inline;color:inherit;text-decoration:none}
 .print-note{white-space:pre-wrap}
+.sheet input{display:none}
+.sheet .print-note{display:block;overflow-wrap:anywhere}
 .point label:has(textarea){display:none}
 }
 @media screen{.print-note{display:none}

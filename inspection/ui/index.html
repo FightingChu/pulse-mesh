@@ -7,7 +7,7 @@
 <header><h1>PulseMesh 巡检工作台</h1><div class="actions"><button id="export">导出交班单</button><label class="button">载入交班单<input type="file" id="import" accept=".json,application/json"></label><button id="print">打印当前路线</button></div></header>
 <p id="notice" role="status" aria-live="polite"></p>
 <main><aside><label for="search">搜索路线与检查点</label><input id="search" type="search" placeholder="设备、检查部位或关键词"><nav id="routes" aria-label="巡检路线"></nav><details id="followup"><summary id="followup-count">跨路线待办</summary><ul id="followup-list"></ul></details></aside>
-<section><div class="sheet"><label>班次 / 人员<input id="shift" maxlength="160" placeholder="如：日班 · 王工"></label><label>现场 / 设备标识<input id="asset" maxlength="160" placeholder="本张交班单的巡检范围"></label></div>
+<section><div class="sheet"><label>班次 / 人员<input id="shift" maxlength="160" placeholder="如：日班 · 王工"><span id="print-shift" class="print-note"></span></label><label>现场 / 设备标识<input id="asset" maxlength="160" placeholder="本张交班单的巡检范围"><span id="print-asset" class="print-note"></span></label></div>
 <article><p id="area"></p><h2 id="route-title"></h2><p id="purpose"></p><p id="progress"></p><div id="points"></div></article>
 <section class="report"><h2>日志报表</h2><label>选择报表<select id="reports"></select></label><p id="source"></p><div id="table"></div></section></section></main>
 <script type="application/json" id="dataset"><!-- DATA --></script>

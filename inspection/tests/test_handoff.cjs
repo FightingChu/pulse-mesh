@@ -103,6 +103,63 @@ test('canceled handoff downloads preserve edits and replacement confirmation', a
   assert.deepEqual(errors, []);
 });
 
+test('printed handoffs preserve complete shift and asset fields', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true});
+  const errors = [];
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  await page.setViewportSize({width: 794, height: 1123});
+  await page.goto(pathToFileURL(html).href);
+  const values = {
+    shift: '日班 · ' + '工段人员'.repeat(25) + ' · 末尾负责人张工',
+    asset: 'PUMP-'.repeat(27) + '<末尾设备 P-42>',
+  };
+  for (const [key, value] of Object.entries(values)) {
+    assert.ok(value.length <= 160);
+    await page.locator('#' + key).fill(value);
+  }
+  const checkPrint = async expected => {
+    await page.emulateMedia({media: 'print'});
+    await page.pdf({format: 'A4'});
+    for (const [key, value] of Object.entries(expected)) {
+      const input = page.locator('#' + key);
+      assert.equal(await input.isVisible(), false, 'print must not clip text inside a single-line field');
+      const label = input.locator('..');
+      assert.ok((await label.innerText()).includes(value), 'print lost part of ' + key);
+      assert.ok(await label.evaluate(node => {
+        const bounds = node.getBoundingClientRect();
+        return node.scrollWidth <= node.clientWidth && bounds.right <= document.documentElement.clientWidth;
+      }), 'printed ' + key + ' overflowed its column');
+    }
+    assert.equal(await page.locator('.sheet img, .sheet script').count(), 0);
+    await page.emulateMedia({media: 'screen'});
+    for (const [key, value] of Object.entries(expected)) {
+      assert.equal(await page.locator('#' + key).inputValue(), value);
+      assert.equal(await page.locator('#' + key).isVisible(), true);
+      assert.equal((await page.locator('#' + key).locator('..').innerText()).includes(value), false,
+        'print-only text leaked into the screen layout');
+    }
+  };
+  await checkPrint(values);
+  const imported = {version: 1, shift: values.shift.replace('日班', '夜班'), asset: values.asset.replace('P-42', 'P-43'), entries: {}};
+  const confirming = page.waitForEvent('dialog');
+  await page.locator('#import').setInputFiles({
+    name: 'long-fields.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)),
+  });
+  const dialog = await confirming;
+  assert.equal(dialog.type(), 'confirm');
+  await dialog.accept();
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  await checkPrint({shift: imported.shift, asset: imported.asset});
+  await page.locator('#asset').fill('P-44');
+  await checkPrint({shift: imported.shift, asset: 'P-44'});
+  assert.deepEqual(errors, []);
+});
+
 test('only the latest selected handoff may update records or import status', async t => {
   const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
   const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});

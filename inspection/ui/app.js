@@ -88,7 +88,10 @@ function showReport() {
 for (const [key,report] of Object.entries(data.reports)) $('reports').append(new Option(report.title,key));
 $('reports').disabled = !$('reports').options.length;
 $('reports').onchange = showReport; $('search').oninput = listRoutes;
-for (const key of ['shift','asset']) $(key).oninput = () => { sheet[key] = $(key).value; dirty = true; };
+function updateSheetFields() {
+  for (const key of ['shift','asset']) { $(key).value = sheet[key]; $('print-'+key).textContent = sheet[key]; }
+}
+for (const key of ['shift','asset']) $(key).oninput = () => { sheet[key] = $(key).value; updateSheetFields(); dirty = true; };
 $('print').onclick = () => window.print();
 $('export').onclick = () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'}));
@@ -114,7 +117,7 @@ $('import').onchange = async event => {
     if (version !== importVersion) return;
     const restored = checkedSheet(JSON.parse(content));
     if (dirty && !window.confirm('用载入的交班单替换当前编辑的记录？请先确认交班单已保存。')) return;
-    sheet=restored; $('shift').value=sheet.shift; $('asset').value=sheet.asset; dirty=false; navigate(); $('notice').textContent='已载入交班单';
+    sheet=restored; updateSheetFields(); dirty=false; navigate(); $('notice').textContent='已载入交班单';
   } catch (err) { if (version === importVersion) $('notice').textContent=err.message; }
   finally { if (version === importVersion) event.target.value=''; }
 };
