@@ -8,11 +8,21 @@ let current;
 let dirty = false;
 let importVersion = 0;
 function el(tag, text) { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; return node; }
-function updateProgress() {
-  const entries = current.points.map(p => sheet.entries[p.id]);
+function routeCounts(route) {
+  const entries = route.points.map(p => sheet.entries[p.id]);
   const done = entries.filter(e => e && e.status !== '待检查').length;
   const follow = entries.filter(e => e?.status === '需跟进' || e?.status === '无法核实').length;
-  $('progress').textContent = `已记录 ${done} / ${entries.length} 项，需跟进或复核 ${follow} 项`;
+  return {total:entries.length, done, follow, started:entries.some(e => e && (e.status !== statuses[0] || e.note))};
+}
+function updateRouteProgress(route) {
+  const detail = $('route-progress-' + route.id); if (!detail) return;
+  const {total, done, follow, started} = routeCounts(route);
+  detail.hidden = !started;
+  detail.textContent = started ? `已选结果 ${done}/${total} · 待检查 ${total - done} · 跟进/复核 ${follow}` : '';
+}
+function updateProgress() {
+  const {total, done, follow} = routeCounts(current);
+  $('progress').textContent = `已记录 ${done} / ${total} 项，需跟进或复核 ${follow} 项`;
   const list = $('pending-list'); list.replaceChildren();
   for (const point of current.points) {
     const entry = sheet.entries[point.id];
@@ -20,7 +30,7 @@ function updateProgress() {
     const link = el('a', point.title); link.href = '#' + point.id;
     const item = el('li'); item.append(link); list.append(item);
   }
-  $('pending-count').textContent = `本路线待检查（${entries.length - done}）`;
+  $('pending-count').textContent = `本路线待检查（${total - done}）`;
   if (!list.children.length) list.append(el('li', '本路线没有待检查项；需跟进或复核事项仍见跨路线待办。'));
 }
 function updateHandoffOverview() {
@@ -79,11 +89,13 @@ function selectRoute(route) {
       if (status.value === statuses[0] && !note.value) delete sheet.entries[card.id];
       else sheet.entries[card.id] = {status:status.value, note:note.value};
       dirty = true; paper.textContent = note.value;
-      if ((previous?.status || statuses[0]) !== status.value) updateProgress();
+      const statusChanged = (previous?.status || statuses[0]) !== status.value;
+      if (statusChanged) updateProgress();
       const summaryNote = $('summary-note-' + card.id);
       if (summaryNote && sheet.entries[card.id] && previous?.status === status.value) summaryNote.textContent = note.value || '未填写备注';
       else updateHandoffOverview();
       if ($('search').value.trim()) listRoutes();
+      else if (statusChanged || Boolean(previous?.note) !== Boolean(note.value)) updateRouteProgress(current);
     }
     status.onchange = changed; note.oninput = changed;
     row.append(heading, el('p', card.observe), el('p','留证 · '+card.evidence), el('p','跟进 · '+card.action), label, evidence, paper);
@@ -103,6 +115,10 @@ function listRoutes() {
       b.setAttribute('aria-current', String(current.id === route.id));
       b.onclick = () => { if (location.hash === '#' + match.id) navigate(); else location.hash = match.id; };
       list.append(b);
+      if (routeMatch) {
+        const detail = el('small'); detail.id = 'route-progress-' + route.id; detail.className = 'route-progress';
+        b.setAttribute('aria-describedby', detail.id); list.append(detail); updateRouteProgress(route);
+      }
     }
   }
   if (!list.children.length) list.append(el('p','没有匹配的路线或检查点'));

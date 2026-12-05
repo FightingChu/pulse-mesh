@@ -943,3 +943,73 @@ test('same-route navigation preserves note undo while importing refreshes the ed
   }), false, 'imported handoff remained dirty');
   assert.deepEqual(errors, []);
 });
+
+test('route list progress distinguishes notes, pending checks, and follow-up results', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({offline: true});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
+  await page.goto(pathToFileURL(html).href);
+  const [first, second, third] = JSON.parse(await page.locator('#dataset').textContent()).routes;
+  const detail = route => page.locator(`[id="route-progress-${route.id}"]`);
+  const point = id => page.locator(`#points [id="${id}"]`);
+  const expected = (route, done, follow) => `已选结果 ${done}/${route.points.length} · 待检查 ${route.points.length - done} · 跟进/复核 ${follow}`;
+  const firstButton = page.locator('#routes').getByRole('button', {name: first.title, exact: true});
+  assert.equal(await detail(first).isVisible(), false);
+  const stableButton = await firstButton.elementHandle();
+  const note = point(first.points[0].id).locator('textarea');
+  await note.fill('已登记工单，现场还未核实');
+  assert.equal(await detail(first).isVisible(), true);
+  assert.equal(await detail(first).textContent(), expected(first, 0, 0));
+  assert.equal(await firstButton.getAttribute('aria-describedby'), await detail(first).getAttribute('id'));
+  for (const [index, status] of ['正常', '需跟进', '无法核实'].entries()) {
+    await point(first.points[index].id).locator('select').selectOption(status);
+    assert.equal(await detail(first).textContent(), expected(first, index + 1, index));
+  }
+  await note.fill('补充复测信息');
+  assert.equal(await detail(first).textContent(), expected(first, 3, 2));
+  assert.equal(await stableButton.evaluate(node => node.isConnected), true, 'updating route progress rebuilt navigation');
+  await page.locator('#routes').getByRole('button', {name: second.title, exact: true}).click();
+  await page.waitForFunction(title => document.getElementById('route-title').textContent === title, second.title);
+  assert.equal(await detail(first).textContent(), expected(first, 3, 2));
+  const secondNote = point(second.points[0].id).locator('textarea');
+  await secondNote.fill('仅备注');
+  assert.equal(await detail(second).textContent(), expected(second, 0, 0));
+  await secondNote.fill('');
+  assert.equal(await detail(second).isVisible(), false);
+  assert.equal(await detail(third).isVisible(), false);
+
+  const incoming = {version: 1, shift: '接班', asset: 'motor-01', entries: {
+    ...Object.fromEntries(first.points.map((p, index) => [p.id, {status: index ? '正常' : '需跟进', note: ''}])),
+    [second.points[0].id]: {status: '待检查', note: '导入的工单备注'},
+    [third.points[0].id]: {status: '待检查', note: ''},
+  }};
+  const confirming = page.waitForEvent('dialog');
+  await page.locator('#import').setInputFiles({name: 'route-progress.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(incoming))});
+  const dialog = await confirming;
+  assert.equal(dialog.type(), 'confirm');
+  await dialog.accept();
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  assert.equal(await detail(first).textContent(), expected(first, first.points.length, 1));
+  assert.equal(await detail(second).textContent(), expected(second, 0, 0));
+  assert.equal(await detail(third).isVisible(), false, 'an imported default record marked a route as started');
+  await page.locator('#search').fill(first.title);
+  assert.equal(await detail(first).textContent(), expected(first, first.points.length, 1));
+  await page.locator('#search').fill('导入的工单备注');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [`${second.title} · ${second.points[0].title}`]);
+  await page.locator('#search').fill('');
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'reviewing route progress marked the handoff as modified');
+  await firstButton.click();
+  await page.waitForFunction(title => document.getElementById('route-title').textContent === title, first.title);
+  await point(first.points[0].id).locator('select').selectOption('待检查');
+  assert.equal(await detail(first).textContent(), expected(first, first.points.length - 1, 0));
+  assert.deepEqual(errors, []);
+});

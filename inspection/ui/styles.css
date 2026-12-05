@@ -17,6 +17,7 @@ aside{align-self:start;position:sticky;top:8px}
 nav{max-height:68vh;overflow:auto;margin-top:12px}
 nav button{display:block;width:100%;text-align:left;margin-bottom:4px;border-color:transparent}
 nav button[aria-current=true]{background:#dcefe6;font-weight:700}
+.route-progress:not([hidden]){display:block;margin:0 8px 10px;font-size:.78rem;line-height:1.5;color:#365c4f}
 .sheet{margin-bottom:16px}
 .handoff-summary{margin-bottom:16px}
 .handoff-summary>summary{cursor:pointer;font-size:1.2rem;font-weight:700}
