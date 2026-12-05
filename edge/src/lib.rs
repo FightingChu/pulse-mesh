@@ -4,7 +4,7 @@ use std::io::{self, Read, Seek, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 pub const DEFAULT_CACHE: &str = "cache.jsonl";
@@ -199,14 +199,36 @@ pub fn forward_to(addr: &str, path: &str, body: &str) -> bool {
     );
     match TcpStream::connect(addr) {
         Ok(mut stream) => {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
             let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
             if stream.write_all(request.as_bytes()).is_err() {
                 return false;
             }
-            read_http_success(&mut stream)
+            read_http_success(&mut ResponseReader {
+                stream,
+                deadline: Instant::now() + Duration::from_secs(5),
+            })
         }
         Err(_) => false,
+    }
+}
+
+struct ResponseReader {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl Read for ResponseReader {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        let result = self.stream.read(buffer);
+        if Instant::now() >= self.deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        result
     }
 }
 

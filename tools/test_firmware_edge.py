@@ -190,6 +190,74 @@ class FirmwareEdgePipeTest(unittest.TestCase):
         self.assertEqual(replayed, requests)
         self.assertFalse(self.cache.exists())
 
+    def test_slow_response_headers_do_not_extend_the_confirmation_deadline(self):
+        pending = b'/api/v1/samples\t{"event_id":"pending"}\n'
+        incoming = b'/api/v1/samples\t{"event_id":"new"}\n/api/v1/diagnose\t{"event_id":"diagnosis"}\n'
+        for mode in ("interim-replay", "partial-input"):
+            with self.subTest(mode=mode):
+                stopped = threading.Event()
+                finished = threading.Event()
+                final_sent = threading.Event()
+                requests = []
+
+                class SlowHandler(BaseHTTPRequestHandler):
+                    def do_POST(self):
+                        requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+                        try:
+                            if mode == "partial-input":
+                                self.wfile.write(b"HTTP/1.1 201 Created\r\nX-Slow: ")
+                            for _ in range(14):
+                                self.wfile.write(b"HTTP/1.1 103 Early Hints\r\n\r\n" if mode == "interim-replay" else b".")
+                                self.wfile.flush()
+                                if stopped.wait(0.5):
+                                    return
+                            final_sent.set()
+                            self.wfile.write(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n"
+                                             if mode == "interim-replay" else b"\r\nContent-Length: 0\r\n\r\n")
+                            self.wfile.flush()
+                        except OSError:
+                            pass  # The gateway may close the connection at its deadline.
+                        finally:
+                            finished.set()
+
+                    def log_message(self, *_):
+                        pass
+
+                path = self.folder / (mode + ".jsonl")
+                self.environment["PULSE_CACHE_PATH"] = str(path)
+                data = b"" if mode == "interim-replay" else incoming
+                expected = pending if mode == "interim-replay" else incoming
+                if mode == "interim-replay":
+                    path.write_bytes(pending)
+                with ThreadingHTTPServer(("127.0.0.1", 0), SlowHandler) as server:
+                    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+                    thread.start()
+                    self.environment["PULSE_CLOUD_ADDR"] = "%s:%d" % server.server_address
+                    try:
+                        completed = self.run_edge(data, "--stdin")
+                    finally:
+                        stopped.set()
+                        server.shutdown()
+                        thread.join(timeout=5)
+                    self.assertTrue(finished.wait(5), "slow response handler did not finish")
+                self.assertFalse(final_sent.is_set(), "gateway waited for a response beyond the header deadline")
+                self.assertEqual(path.read_bytes(), expected)
+                if mode == "interim-replay":
+                    self.assertNotEqual(completed.returncode, 0, completed.stdout)
+                    self.assertIn(b"cache replay incomplete", completed.stderr)
+                    self.assertNotIn(b"acknowledged requests", completed.stdout)
+                else:
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(completed.stdout.strip(), b"input requests: forwarded=0, cached=2")
+                self.assertEqual(requests, [("/api/v1/samples", expected.splitlines()[0].split(b"\t", 1)[1])])
+                with receiver(201) as (address, replayed):
+                    self.environment["PULSE_CLOUD_ADDR"] = address
+                    completed = self.run_edge(b"", "--stdin")
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(replayed, [(route.decode(), body) for route, body in
+                                            (line.split(b"\t", 1) for line in expected.splitlines())])
+                self.assertFalse(path.exists())
+
     def test_replay_only_rejects_unreadable_or_invalid_cache(self):
         with receiver(201) as (address, requests):
             self.environment["PULSE_CLOUD_ADDR"] = address
