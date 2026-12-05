@@ -381,6 +381,20 @@ test('handoff overview gathers records across routes and prints the selected sco
   assert.deepEqual(await summary.locator('.summary-status').allTextContents(), ['正常', '待检查', '需跟进', '无法核实']);
   assert.deepEqual(await summary.locator('.summary-note').allTextContents(), ['未填写备注', noteOnly, '旧记录，待清除', '设备运行中\n下班复测']);
   assert.equal(await summary.locator('script').count(), 0);
+  const stableRow = await summary.locator('.summary-entry').first().elementHandle();
+  const stableFollowup = await page.locator('#followup-list a').first().elementHandle();
+  const stablePending = await page.locator('#pending-list a').first().elementHandle();
+  const liveNote = point(second.points[0].id).locator('textarea');
+  for (const value of ['更新备注\n<script>保留原文</script>', '', '设备运行中\n下班复测']) {
+    await liveNote.fill(value);
+    assert.equal(await summary.locator('.summary-note').last().textContent(), value || '未填写备注');
+    assert.equal(await stableRow.evaluate(node => node.isConnected), true, 'editing a note rebuilt unrelated summary rows');
+    assert.equal(await stableFollowup.evaluate(node => node.isConnected), true, 'editing a note rebuilt follow-up links');
+    assert.equal(await stablePending.evaluate(node => node.isConnected), true, 'editing a note rebuilt pending links');
+    assert.equal(await liveNote.evaluate(node => node === document.activeElement), true);
+    assert.equal(await summary.locator('script').count(), 0);
+    assert.equal(await page.locator('#handoff-summary-count').textContent(), '已填写 4 项 · 涉及 2 条路线 · 需跟进或复核 2 项');
+  }
   await summary.locator(`a[href="#${first.points[2].id}"]`).click();
   assert.equal(await page.locator('#route-title').textContent(), first.title);
   assert.equal(await point(first.points[2].id).locator('textarea').inputValue(), '旧记录，待清除');

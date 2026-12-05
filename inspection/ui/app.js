@@ -40,6 +40,7 @@ function updateHandoffOverview() {
       const title = el('a', point.title); title.href = '#' + point.id;
       const result = el('span', status); result.className = 'summary-status'; result.dataset.status = status;
       const note = el('p', entry.note || '未填写备注'); note.className = 'summary-note';
+      note.id = 'summary-note-' + point.id;
       row.append(title, result, note); entries.append(row); recorded++;
       if (status !== '需跟进' && status !== '无法核实') continue;
       const link = el('a', `${route.title} / ${point.title} · ${status}`);
@@ -74,9 +75,14 @@ function selectRoute(route, target) {
     const evidence = el('label', '现场记录'); evidence.append(note);
     const paper = el('p', note.value); paper.className = 'print-note';
     function changed() {
+      const previous = sheet.entries[card.id];
       if (status.value === statuses[0] && !note.value) delete sheet.entries[card.id];
       else sheet.entries[card.id] = {status:status.value, note:note.value};
-      dirty = true; paper.textContent = note.value; updateProgress(); updateHandoffOverview();
+      dirty = true; paper.textContent = note.value;
+      if ((previous?.status || statuses[0]) !== status.value) updateProgress();
+      const summaryNote = $('summary-note-' + card.id);
+      if (summaryNote && sheet.entries[card.id] && previous?.status === status.value) summaryNote.textContent = note.value || '未填写备注';
+      else updateHandoffOverview();
       if ($('search').value.trim()) listRoutes();
     }
     status.onchange = changed; note.oninput = changed;
