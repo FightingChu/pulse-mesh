@@ -99,15 +99,7 @@ func repairTailRecord(file *os.File, start, size int64) (bool, error) {
 			if !jsoncheck.ValidSurrogatePairs(tail) {
 				return false, fmt.Errorf("journal tail contains an invalid Unicode escape or unpaired surrogate")
 			}
-			if _, err := file.Seek(0, io.SeekEnd); err != nil {
-				return false, err
-			}
-			if written, err := file.Write([]byte{'\n'}); err != nil {
-				return false, err
-			} else if written != 1 {
-				return false, io.ErrShortWrite
-			}
-			if err := file.Sync(); err != nil {
+			if err := AppendSynced(file, []byte{'\n'}); err != nil {
 				return false, err
 			}
 			return true, nil
