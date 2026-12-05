@@ -14,6 +14,8 @@ main{display:grid;grid-template-columns:minmax(200px,280px) minmax(0,1fr);gap:24
 main>section{overflow-anchor:none}
 aside,.sheet,article,.report,.handoff-summary{background:white;border:1px solid #d6e1db;border-radius:8px;padding:16px;min-width:0}
 aside{align-self:start;position:sticky;top:8px}
+.route-filter{display:flex;align-items:center;gap:8px;margin-top:8px}
+.route-filter input{width:auto;margin:0;padding:0}
 nav{max-height:68vh;overflow:auto;margin-top:12px}
 nav button{display:block;width:100%;text-align:left;margin-bottom:4px;border-color:transparent}
 nav button[aria-current=true]{background:#dcefe6;font-weight:700}

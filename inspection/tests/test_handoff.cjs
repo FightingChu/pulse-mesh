@@ -1086,3 +1086,78 @@ test('route list progress distinguishes notes, pending checks, and follow-up res
   assert.equal(await detail(first).textContent(), expected(first, first.points.length - 1, 0));
   assert.deepEqual(errors, []);
 });
+
+test('recorded-route filtering follows edits and imports without changing handoff scope', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({offline: true, acceptDownloads: true});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
+  await page.goto(pathToFileURL(html).href);
+  const routes = JSON.parse(await page.locator('#dataset').textContent()).routes;
+  const [first, second, third] = routes;
+  const filter = page.getByRole('checkbox', {name: '只看已填写路线'});
+  const note = page.locator('#points textarea').first();
+  const editor = await note.elementHandle();
+  assert.equal(await filter.isChecked(), false);
+  assert.equal(await page.locator('#routes button').count(), routes.length);
+  await filter.check();
+  assert.equal(await page.locator('#routes button').count(), 0);
+  assert.equal(await page.locator('#routes').innerText(), '没有匹配的已填写路线或检查点，可取消筛选查看全部路线');
+  await note.fill('工单 PM-004，待现场核查');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [first.title]);
+  assert.equal(await page.locator('#points select').first().inputValue(), '待检查');
+  const routeButton = await page.locator('#routes button').elementHandle();
+  await note.fill('工单 PM-004，补充负责人刘工');
+  assert.equal(await routeButton.evaluate(node => node.isConnected), true, 'ordinary note edits rebuilt the filtered route list');
+  await note.fill('');
+  assert.equal(await page.locator('#routes button').count(), 0);
+  assert.equal(await editor.evaluate(node => node.isConnected), true, 'hiding an empty route replaced its editor');
+  assert.equal(await note.evaluate(node => node === document.activeElement), true);
+  await page.locator('#points select').first().selectOption('正常');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [first.title]);
+  await page.locator('#points select').first().selectOption('待检查');
+  assert.equal(await page.locator('#routes button').count(), 0);
+
+  const imported = {version: 1, shift: '接班', asset: 'motor-01', entries: {
+    [first.points[0].id]: {status: '正常', note: ''},
+    [second.points[0].id]: {status: '待检查', note: '工单 PM-004，待现场核查'},
+    [second.points[1].id]: {status: '需跟进', note: '接班复测'},
+    [third.points[0].id]: {status: '待检查', note: ''},
+  }};
+  const confirming = page.waitForEvent('dialog');
+  await page.locator('#import').setInputFiles({name: 'recorded-routes.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported))});
+  const dialog = await confirming;
+  assert.equal(dialog.type(), 'confirm');
+  await dialog.accept();
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  assert.equal(await filter.isChecked(), true);
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [first.title, second.title]);
+  await page.locator('#search').fill(third.title);
+  assert.equal(await page.locator('#routes button').count(), 0, 'search bypassed the recorded-route filter');
+  await page.locator('#search').fill('PM-004');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [`${second.title} · ${second.points[0].title}`]);
+  assert.equal(await page.locator('.summary-entry').count(), 3, 'navigation filters removed handoff records');
+  assert.equal(await page.locator('#followup-list li').count(), 1);
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const download = await downloading;
+  assert.equal(await download.failure(), null);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), imported);
+  await page.locator('#search').fill('');
+  await filter.focus();
+  await filter.press('Space');
+  assert.equal(await filter.isChecked(), false);
+  assert.equal(await page.locator('#routes button').count(), routes.length);
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'navigation filtering marked imported records as modified');
+  assert.deepEqual(errors, []);
+});

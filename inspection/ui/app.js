@@ -86,6 +86,8 @@ function selectRoute(route) {
     const paper = el('p', note.value); paper.className = 'print-note';
     function changed() {
       const previous = sheet.entries[card.id];
+      const onlyRecorded = $('recorded-only').checked;
+      const wasStarted = onlyRecorded && routeCounts(current).started;
       if (status.value === statuses[0] && !note.value) delete sheet.entries[card.id];
       else sheet.entries[card.id] = {status:status.value, note:note.value};
       dirty = true; paper.textContent = note.value;
@@ -94,7 +96,7 @@ function selectRoute(route) {
       const summaryNote = $('summary-note-' + card.id);
       if (summaryNote && sheet.entries[card.id] && previous?.status === status.value) summaryNote.textContent = note.value || '未填写备注';
       else updateHandoffOverview();
-      if ($('search').value.trim()) listRoutes();
+      if ($('search').value.trim() || (onlyRecorded && wasStarted !== routeCounts(current).started)) listRoutes();
       else if (statusChanged || Boolean(previous?.note) !== Boolean(note.value)) updateRouteProgress(current);
     }
     status.onchange = changed; note.oninput = changed;
@@ -107,7 +109,9 @@ function selectRoute(route) {
 }
 function listRoutes() {
   const q = $('search').value.trim().toLocaleLowerCase(); const list = $('routes'); list.replaceChildren();
+  const onlyRecorded = $('recorded-only').checked;
   for (const route of data.routes) {
+    if (onlyRecorded && !routeCounts(route).started) continue;
     const routeMatch = [route.area, route.title, route.purpose].join(' ').toLocaleLowerCase().includes(q);
     const matches = routeMatch ? [route] : route.points.filter(p => [p.title,p.observe,p.evidence,p.action,sheet.entries[p.id]?.note].join(' ').toLocaleLowerCase().includes(q));
     for (const match of matches) {
@@ -121,7 +125,7 @@ function listRoutes() {
       }
     }
   }
-  if (!list.children.length) list.append(el('p','没有匹配的路线或检查点'));
+  if (!list.children.length) list.append(el('p',onlyRecorded ? '没有匹配的已填写路线或检查点，可取消筛选查看全部路线' : '没有匹配的路线或检查点'));
 }
 function navigate(refresh = false) {
   const id = location.hash.slice(1); const route = data.routes.find(r => r.id === id.split('/')[0]);
@@ -149,6 +153,7 @@ function showReport() {
 for (const [key,report] of Object.entries(data.reports)) $('reports').append(new Option(report.title,key));
 $('reports').disabled = !$('reports').options.length;
 $('reports').onchange = showReport; $('report-search').oninput = showReport; $('search').oninput = listRoutes;
+$('recorded-only').onchange = listRoutes;
 function updateSheetFields() {
   for (const key of ['shift','asset']) { $(key).value = sheet[key]; $('print-'+key).textContent = sheet[key]; }
 }
