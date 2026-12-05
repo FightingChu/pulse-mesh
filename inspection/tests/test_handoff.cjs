@@ -103,6 +103,65 @@ test('canceled handoff downloads preserve edits and replacement confirmation', a
   assert.deepEqual(errors, []);
 });
 
+test('damaged UTF-8 handoffs cannot replace current records', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true});
+  const page = await context.newPage();
+  const errors = [], dialogs = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
+  page.setDefaultTimeout(6000);
+  await page.goto(pathToFileURL(html).href);
+  const card = page.locator('#points .point').first();
+  const id = await card.getAttribute('id');
+  await page.locator('#shift').fill('现场班次');
+  await page.locator('#asset').fill('motor-01');
+  await card.locator('select').selectOption('需跟进');
+  await card.locator('textarea').fill('现场记录，等待复核');
+  const source = {version: 1, shift: '夜班 · 张工 🛠', asset: 'motor-�', entries: {[id]: {status: '无法核实', note: '保留显式替代字符 � 和中文记录'}}};
+  for (const field of ['asset', 'note']) {
+    const incoming = JSON.parse(JSON.stringify(source));
+    if (field === 'asset') incoming.asset = 'BAD_UTF8';
+    else incoming.entries[id].note = 'BAD_UTF8';
+    const bytes = Buffer.from(JSON.stringify(incoming));
+    const marker = Buffer.from('BAD_UTF8');
+    const offset = bytes.indexOf(marker);
+    assert.ok(offset >= 0);
+    const damaged = Buffer.concat([bytes.subarray(0, offset), Buffer.from(field === 'asset' ? [0xff] : [0xe4, 0xb8]), bytes.subarray(offset + marker.length)]);
+    await page.locator('#import').setInputFiles({name: 'damaged-' + field + '.json', mimeType: 'application/json', buffer: damaged});
+    await page.waitForFunction(() => document.getElementById('import').value === '');
+    assert.deepEqual(dialogs, [], 'damaged bytes reached the record replacement confirmation');
+    assert.equal(await page.locator('#notice').textContent(), '交班单不是有效的 UTF-8 文件');
+    assert.equal(await page.locator('#shift').inputValue(), '现场班次');
+    assert.equal(await page.locator('#asset').inputValue(), 'motor-01');
+    assert.equal(await card.locator('select').inputValue(), '需跟进');
+    assert.equal(await card.locator('textarea').inputValue(), '现场记录，等待复核');
+    assert.equal(await page.locator('#handoff-summary-count').textContent(), '已填写 1 项 · 涉及 1 条路线 · 需跟进或复核 1 项');
+    assert.equal(await page.evaluate(() => {
+      const event = new Event('beforeunload', {cancelable: true});
+      window.dispatchEvent(event); return event.defaultPrevented;
+    }), true);
+  }
+  page.removeAllListeners('dialog');
+  const confirming = page.waitForEvent('dialog');
+  await page.locator('#import').setInputFiles({
+    name: 'valid-utf8-bom.json', mimeType: 'application/json',
+    buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(source))]),
+  });
+  const dialog = await confirming;
+  assert.equal(dialog.type(), 'confirm');
+  await dialog.accept();
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  assert.equal(await page.locator('#shift').inputValue(), source.shift);
+  assert.equal(await page.locator('#asset').inputValue(), source.asset);
+  assert.equal(await card.locator('select').inputValue(), source.entries[id].status);
+  assert.equal(await card.locator('textarea').inputValue(), source.entries[id].note);
+  assert.equal(await page.locator('.summary-note').textContent(), source.entries[id].note);
+  assert.deepEqual(errors, []);
+});
+
 test('printed handoffs preserve complete shift and asset fields', async t => {
   const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
   const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
@@ -172,9 +231,9 @@ test('only the latest selected handoff may update records or import status', asy
       const page = await context.newPage();
       page.setDefaultTimeout(6000);
       await page.addInitScript(() => {
-        const read = File.prototype.text;
+        const read = File.prototype.arrayBuffer;
         window.releaseImport = {};
-        File.prototype.text = function () {
+        File.prototype.arrayBuffer = function () {
           return new Promise((resolve, reject) => {
             window.releaseImport[this.name] = async fail => {
               if (fail) reject(Error('读取失败：' + this.name));

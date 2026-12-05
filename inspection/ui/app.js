@@ -135,8 +135,11 @@ $('import').onchange = async event => {
   const file=event.target.files[0]; if (!file) return;
   try {
     if (file.size>32*1024*1024) throw Error('交班单超过大小限制');
-    const content = await file.text();
+    const bytes = await file.arrayBuffer();
     if (version !== importVersion) return;
+    let content;
+    try { content = new TextDecoder('utf-8', {fatal:true}).decode(bytes); }
+    catch { throw Error('交班单不是有效的 UTF-8 文件'); }
     const restored = checkedSheet(JSON.parse(content));
     if (dirty && !window.confirm('用载入的交班单替换当前编辑的记录？请先确认交班单已保存。')) return;
     sheet=restored; updateSheetFields(); dirty=false; navigate(); $('notice').textContent='已载入交班单';
