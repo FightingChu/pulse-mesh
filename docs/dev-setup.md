@@ -112,6 +112,8 @@ Invoke-RestMethod "$base/api/v1/alerts?device=$device&include_acked=1"
 
 如需运行 Rust 网关的默认演示，在终端 C 使用现有 ASCII junction；该模式自行生成模拟数据。接入 C++ 主机模拟器使用下方的标准输入管道，真实采样板仍待接入。
 
+`PULSE_CLOUD_ADDR` 和 `PULSE_CACHE_PATH` 未设置时分别使用 `127.0.0.1:8080` 和当前目录下的 `cache.jsonl`；显式空字符串属于配置错误，默认模式和 `--stdin` 模式均在读取缓存或联网前以 2 退出，并指出变量名。修正配置后可继续重放原有缓存。
+
 ```powershell
 Set-Location 'C:\pulse-mesh-link\edge'
 $env:CARGO_TARGET_DIR = 'C:\pulse-mesh-target'

@@ -47,6 +47,12 @@ impl EdgeConfig {
     pub fn from_lookup(mut get: impl FnMut(&str) -> Option<String>) -> Result<Self, String> {
         let cloud_addr = get("PULSE_CLOUD_ADDR").unwrap_or_else(|| DEFAULT_ADDR.to_string());
         let cache_path = get("PULSE_CACHE_PATH").unwrap_or_else(|| DEFAULT_CACHE.to_string());
+        if cloud_addr.is_empty() {
+            return Err("PULSE_CLOUD_ADDR must not be empty".to_string());
+        }
+        if cache_path.is_empty() {
+            return Err("PULSE_CACHE_PATH must not be empty".to_string());
+        }
         let device_id = get("PULSE_EDGE_DEVICE_ID").unwrap_or_else(|| "motor-01".to_string());
         if device_id.is_empty()
             || device_id.len() > 64
@@ -862,6 +868,8 @@ mod tests {
     #[test]
     fn edge_config_rejects_out_of_range_values() {
         for (key, value) in [
+            ("PULSE_CLOUD_ADDR", ""),
+            ("PULSE_CACHE_PATH", ""),
             ("PULSE_EDGE_DEVICE_ID", "bad device"),
             ("PULSE_SAMPLE_COUNT", "101"),
             ("PULSE_SAMPLE_INTERVAL_MS", "60001"),

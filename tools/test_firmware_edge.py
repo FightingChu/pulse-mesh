@@ -147,6 +147,30 @@ class FirmwareEdgePipeTest(unittest.TestCase):
             self.assertEqual(completed.returncode, 2)
             self.assertEqual(requests, [])
 
+    def test_empty_locations_fail_before_replay_or_input(self):
+        pending = b'/api/v1/samples\t{"event_id":"pending"}\n'
+        self.cache.write_bytes(pending)
+        with receiver(201) as (address, requests):
+            configured = {**self.environment, "PULSE_CLOUD_ADDR": address}
+            for key in ("PULSE_CLOUD_ADDR", "PULSE_CACHE_PATH"):
+                self.environment = {**configured, key: ""}
+                for arguments, data in [((), b""), (("--stdin",), b""),
+                                        (("--stdin",), b'/api/v1/samples\t{"event_id":"new"}\n')]:
+                    with self.subTest(key=key, arguments=arguments, input=data):
+                        completed = self.run_edge(data, *arguments)
+                        self.assertEqual(completed.returncode, 2, completed.stdout + completed.stderr)
+                        self.assertIn(b"invalid edge configuration:", completed.stderr)
+                        self.assertIn(key.encode(), completed.stderr)
+                        self.assertEqual(completed.stdout, b"")
+                        self.assertEqual(self.cache.read_bytes(), pending)
+            self.assertEqual(requests, [], "invalid configuration reached the receiver")
+            self.environment = configured
+            completed = self.run_edge(b"", "--stdin")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn(b"cache replay: acknowledged requests=1", completed.stdout)
+            self.assertEqual(requests, [("/api/v1/samples", b'{"event_id":"pending"}')])
+            self.assertFalse(self.cache.exists())
+
     def test_replay_only_failure_preserves_cache_and_returns_failure(self):
         pending = b'/api/v1/samples\t{"event_id":"pending"}\n'
         self.cache.write_bytes(pending)
