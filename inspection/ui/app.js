@@ -49,7 +49,7 @@ function updateHandoffOverview() {
   $('print-handoff').disabled = recorded === 0;
   $('followup-count').textContent = `跨路线待办（${list.children.length}）`;
 }
-function selectRoute(route, point) {
+function selectRoute(route, target) {
   current = route;
   $('route-title').textContent = route.title; $('area').textContent = route.area; $('purpose').textContent = route.purpose;
   $('points').replaceChildren();
@@ -75,7 +75,7 @@ function selectRoute(route, point) {
   updateProgress(); updateHandoffOverview(); listRoutes();
   if (data.reports[route.report]) $('reports').value = route.report;
   showReport();
-  if (point) $(point)?.scrollIntoView();
+  if (target) $(target)?.scrollIntoView();
 }
 function listRoutes() {
   const q = $('search').value.trim().toLocaleLowerCase(); const list = $('routes'); list.replaceChildren();
@@ -85,7 +85,7 @@ function listRoutes() {
     for (const match of matches) {
       const b = el('button', routeMatch ? route.title : `${route.title} · ${match.title}`);
       b.setAttribute('aria-current', String(current.id === route.id));
-      b.onclick = () => { location.hash = match.id; };
+      b.onclick = () => { if (location.hash === '#' + match.id) navigate(); else location.hash = match.id; };
       list.append(b);
     }
   }
@@ -93,7 +93,7 @@ function listRoutes() {
 }
 function navigate() {
   const id = location.hash.slice(1); const route = data.routes.find(r => r.id === id.split('/')[0]);
-  selectRoute(route || data.routes[0], allIds.has(id) ? id : undefined);
+  selectRoute(route || data.routes[0], allIds.has(id) ? id : route ? 'route-workbench' : undefined);
 }
 function showReport() {
   const table = $('table'); table.replaceChildren(); const report = data.reports[$('reports').value];

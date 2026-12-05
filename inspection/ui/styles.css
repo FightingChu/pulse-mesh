@@ -33,6 +33,7 @@ textarea{resize:vertical}
 #notice{margin:0;padding:0 16px;color:#842e0e}
 #notice:not(:empty){padding-block:8px}
 .point{border-top:1px solid #d3dfd8;padding:16px 0}
+.point,#route-workbench{scroll-margin-top:8px}
 .point h3{font-size:1.08rem}
 .point label{display:block;margin-top:8px}
 .point select{max-width:14rem}

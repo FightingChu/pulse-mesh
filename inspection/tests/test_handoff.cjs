@@ -486,3 +486,64 @@ test('record searches follow edited and imported notes across routes', async t =
   }), false, 'searching marked imported records as modified');
   assert.deepEqual(errors, []);
 });
+
+test('route navigation brings the selected workbench into view below a long overview', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
+  await page.setViewportSize({width: 1366, height: 900});
+  await page.goto(pathToFileURL(html).href);
+  assert.equal(await page.evaluate(() => scrollY), 0, 'opening a blank workbench skipped the shift fields');
+  const [first, second] = JSON.parse(await page.locator('#dataset').textContent()).routes;
+  const entries = Object.fromEntries([first, second].flatMap(route => route.points.map(point => [point.id, {
+    status: '需跟进', note: '工单 PM-20261205-004\n设备运行中，接班后复测。\n复测结果填写后交班。',
+  }])));
+  await page.locator('#import').setInputFiles({
+    name: 'recorded-routes.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({version: 1, shift: '夜班', asset: '东区动力站', entries})),
+  });
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  await page.locator('#review-handoff').click();
+  const inView = async selector => {
+    const bounds = await page.locator(selector).evaluate(node => ({top: node.getBoundingClientRect().top, height: innerHeight}));
+    assert.ok(bounds.top >= 0 && bounds.top < bounds.height / 2, `${selector} remained outside the usable viewport: ${JSON.stringify(bounds)}`);
+  };
+  const choose = async route => {
+    await page.locator('#routes').getByRole('button', {name: route.title, exact: true}).click();
+    await page.waitForFunction(({id, title}) => location.hash === '#' + id && document.getElementById('route-title').textContent === title, {id: route.id, title: route.title});
+    await inView('#route-workbench');
+  };
+  await choose(second);
+  assert.equal(await page.locator('#handoff-summary').getAttribute('open'), '');
+  const historyLength = await page.evaluate(() => history.length);
+  await page.locator('#review-handoff').click();
+  await choose(second);
+  assert.equal(await page.evaluate(() => history.length), historyLength, 'reselecting a route added a duplicate history entry');
+  await choose(first);
+  await page.goBack();
+  await page.waitForFunction(({id, title}) => location.hash === '#' + id && document.getElementById('route-title').textContent === title, {id: second.id, title: second.title});
+  await inView('#route-workbench');
+  await page.goForward();
+  await page.waitForFunction(title => document.getElementById('route-title').textContent === title, first.title);
+  await inView('#route-workbench');
+
+  await page.locator('#review-handoff').click();
+  const pointId = second.points[2].id;
+  await page.locator(`#handoff-summary a[href="#${pointId}"]`).click();
+  await page.waitForFunction(id => location.hash === '#' + id && document.getElementById(id), pointId);
+  await inView(`#points [id="${pointId}"]`);
+  assert.equal(await page.locator(`#points [id="${pointId}"] textarea`).inputValue(), entries[pointId].note);
+  await page.setViewportSize({width: 390, height: 844});
+  await choose(first);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'navigation marked imported records as modified');
+  assert.deepEqual(errors, []);
+});
