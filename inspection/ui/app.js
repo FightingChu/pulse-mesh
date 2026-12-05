@@ -97,17 +97,22 @@ function navigate() {
 }
 function showReport() {
   const table = $('table'); table.replaceChildren(); const report = data.reports[$('reports').value];
+  $('report-search').disabled = !report; $('report-count').textContent = '';
   $('source').textContent = report ? `日志范围 · ${data.device} · 时间为 UTC` : '生成时提供 --journals 即可查看日志报表。';
   if (!report) return;
-  if (!report.rows.length) { table.append(el('p','所选范围内没有记录')); return; }
+  const query = $('report-search').value.trim().toLocaleLowerCase();
+  const rows = report.rows.filter(record => record.some(value => String(value ?? '—').toLocaleLowerCase().includes(query)));
+  $('report-count').textContent = `显示 ${rows.length} / ${report.rows.length} 条`;
+  if (report.truncated) table.append(el('p','仅载入前 500 行，筛选只覆盖这些记录，可按设备重新生成报表。'));
+  if (!rows.length) { table.append(el('p',report.rows.length ? '当前报表已载入的记录中没有匹配项' : '所选范围内没有记录')); return; }
   const grid = el('table'); const head = grid.createTHead().insertRow();
   for (const col of report.columns) head.append(el('th',col));
-  const body = grid.createTBody(); for (const record of report.rows) {const row = body.insertRow(); for (const v of record) row.insertCell().textContent = v ?? '—';}
-  table.append(grid); if (report.truncated) table.append(el('p','显示前 500 行，可按设备重新生成报表。'));
+  const body = grid.createTBody(); for (const record of rows) {const row = body.insertRow(); for (const v of record) row.insertCell().textContent = v ?? '—';}
+  table.append(grid);
 }
 for (const [key,report] of Object.entries(data.reports)) $('reports').append(new Option(report.title,key));
 $('reports').disabled = !$('reports').options.length;
-$('reports').onchange = showReport; $('search').oninput = listRoutes;
+$('reports').onchange = showReport; $('report-search').oninput = showReport; $('search').oninput = listRoutes;
 function updateSheetFields() {
   for (const key of ['shift','asset']) { $(key).value = sheet[key]; $('print-'+key).textContent = sheet[key]; }
 }

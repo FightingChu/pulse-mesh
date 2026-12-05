@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
 const path = require('node:path');
 const {test} = require('node:test');
 const {pathToFileURL} = require('node:url');
@@ -545,5 +546,88 @@ test('route navigation brings the selected workbench into view below a long over
     const event = new Event('beforeunload', {cancelable: true});
     window.dispatchEvent(event); return event.defaultPrevented;
   }), false, 'navigation marked imported records as modified');
+  assert.deepEqual(errors, []);
+});
+
+test('report filtering searches loaded columns and preserves truncation warnings', async t => {
+  const source = readFileSync(path.resolve(process.env.PULSE_WORKBENCH_HTML), 'utf8');
+  const embedded = source.match(/<script type="application\/json" id="dataset">([\s\S]*?)<\/script>/)[1];
+  const catalog = JSON.parse(embedded);
+  catalog.device = '全部设备';
+  catalog.routes[0].report = 'observations';
+  catalog.routes[1].report = 'truncated';
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true});
+  const errors = [];
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  const open = async reports => {
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    const data = JSON.stringify({...catalog, reports}).replaceAll('<', '\\u003c');
+    await page.setContent(source.replace(embedded, () => data));
+    return page;
+  };
+  const empty = await open({});
+  assert.equal(await empty.locator('#report-search').isDisabled(), true);
+  assert.equal(await empty.locator('#reports').isDisabled(), true);
+  assert.equal(await empty.locator('#report-count').textContent(), '');
+  const columns = ['设备', '指标', '读数', '备注', '采样时间'];
+  const timestamp = '2026-12-05T04:00:00.000000000Z';
+  const page = await open({
+    observations: {title: '设备观察', columns, rows: [
+      ['motor-01', 'vibration', 0, 'PM-004', timestamp],
+      ['PUMP-02', 'pressure', 4.8, '<script>复测</script> & 刘工', timestamp],
+      ['电机三号', 'temperature', null, '待复核', timestamp],
+    ], truncated: false},
+    truncated: {title: '截断明细', columns, rows: Array.from({length: 500}, (_, i) => ['pump-02', 'vibration', i, 'PM-' + i, timestamp]), truncated: true},
+    empty: {title: '空报表', columns, rows: [], truncated: false},
+  });
+  const filter = page.getByRole('searchbox', {name: '筛选当前报表'});
+  const count = page.locator('#report-count');
+  assert.equal(await filter.isEnabled(), true);
+  assert.equal(await count.textContent(), '显示 3 / 3 条');
+  await filter.fill('  MoToR-01  ');
+  assert.equal(await count.textContent(), '显示 1 / 3 条');
+  assert.deepEqual(await page.locator('#table tbody td').allTextContents(), ['motor-01', 'vibration', '0', 'PM-004', timestamp]);
+  await filter.fill('4.8');
+  assert.deepEqual(await page.locator('#table tbody td').allTextContents(), ['PUMP-02', 'pressure', '4.8', '<script>复测</script> & 刘工', timestamp]);
+  await filter.fill('<script>复测</script> & 刘工');
+  assert.equal(await count.textContent(), '显示 1 / 3 条');
+  assert.equal(await page.locator('#table script').count(), 0);
+  await filter.fill('—');
+  assert.deepEqual(await page.locator('#table tbody td').allTextContents(), ['电机三号', 'temperature', '—', '待复核', timestamp]);
+  await filter.fill('未载入的事件');
+  assert.equal(await count.textContent(), '显示 0 / 3 条');
+  assert.equal(await page.locator('#table').innerText(), '当前报表已载入的记录中没有匹配项');
+  await page.locator('#reports').selectOption('empty');
+  assert.equal(await count.textContent(), '显示 0 / 0 条');
+  assert.equal(await page.locator('#table').innerText(), '所选范围内没有记录');
+  await page.locator('#reports').selectOption('truncated');
+  const warning = page.getByText('仅载入前 500 行，筛选只覆盖这些记录，可按设备重新生成报表。', {exact: true});
+  assert.equal(await warning.isVisible(), true);
+  assert.equal(await count.textContent(), '显示 0 / 500 条');
+  await filter.fill('PM-499');
+  assert.equal(await count.textContent(), '显示 1 / 500 条');
+  assert.deepEqual(await page.locator('#table tbody td').allTextContents(), ['pump-02', 'vibration', '499', 'PM-499', timestamp]);
+  assert.equal(await warning.isVisible(), true);
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'report columns widened the phone layout');
+  await filter.fill('');
+  assert.equal(await page.locator('#table tbody tr').count(), 500);
+  await filter.fill('motor-01');
+  for (const route of [catalog.routes[1], catalog.routes[0]]) {
+    await page.locator('#routes').getByRole('button', {name: route.title, exact: true}).click();
+    await page.waitForFunction(({id, title}) => location.hash === '#' + id && document.getElementById('route-title').textContent === title, {id: route.id, title: route.title});
+  }
+  assert.equal(await filter.inputValue(), 'motor-01');
+  assert.equal(await count.textContent(), '显示 1 / 3 条');
+  assert.equal(await warning.count(), 0);
+  await filter.fill('');
+  assert.equal(await page.locator('#table tbody tr').count(), 3);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'filtering marked inspection records as modified');
   assert.deepEqual(errors, []);
 });
