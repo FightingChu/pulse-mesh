@@ -166,7 +166,7 @@ test('printed handoffs preserve complete shift and asset fields', async t => {
   const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
   const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
   t.after(() => browser.close());
-  const context = await browser.newContext({offline: true});
+  const context = await browser.newContext({offline: true, acceptDownloads: true});
   const errors = [];
   context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
   const page = await context.newPage();
@@ -186,7 +186,7 @@ test('printed handoffs preserve complete shift and asset fields', async t => {
     await page.pdf({format: 'A4'});
     for (const [key, value] of Object.entries(expected)) {
       const input = page.locator('#' + key);
-      assert.equal(await input.isVisible(), false, 'print must not clip text inside a single-line field');
+      assert.equal(await input.isVisible(), false, 'print must not clip text inside an editor');
       const label = input.locator('..');
       assert.ok((await label.innerText()).includes(value), 'print lost part of ' + key);
       assert.ok(await label.evaluate(node => {
@@ -216,6 +216,31 @@ test('printed handoffs preserve complete shift and asset fields', async t => {
   await checkPrint({shift: imported.shift, asset: imported.asset});
   await page.locator('#asset').fill('P-44');
   await checkPrint({shift: imported.shift, asset: 'P-44'});
+
+  const multiline = {version: 1, shift: '日班 · 张工\n夜班 · 刘工', asset: 'motor-01\npump-02', entries: {}};
+  const replacing = page.waitForEvent('dialog');
+  await page.locator('#import').setInputFiles({name: 'multiline-fields.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(multiline))});
+  const replacement = await replacing;
+  assert.equal(replacement.type(), 'confirm');
+  await replacement.accept();
+  await page.waitForFunction(() => document.getElementById('import').value === '');
+  await checkPrint({shift: multiline.shift, asset: multiline.asset});
+  await page.locator('#asset').focus();
+  await page.locator('#asset').press('End');
+  await page.locator('#asset').press('Enter');
+  await page.keyboard.insertText('fan-03');
+  multiline.asset += '\nfan-03';
+  assert.equal(await page.locator('#asset').inputValue(), multiline.asset);
+  assert.equal(await page.locator('#asset').evaluate(input => input === document.activeElement), true);
+  await checkPrint({shift: multiline.shift, asset: multiline.asset});
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const download = await downloading;
+  assert.equal(await download.failure(), null);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), multiline);
+  for (const key of ['shift', 'asset']) assert.equal(await page.locator('#' + key).getAttribute('maxlength'), '160');
   assert.deepEqual(errors, []);
 });
 
