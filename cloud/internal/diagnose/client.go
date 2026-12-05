@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"pulse-mesh/cloud/internal/jsoncheck"
 )
 
 var ErrCircuitOpen = errors.New("AI diagnosis circuit is open")
@@ -175,6 +177,9 @@ func (c *Client) doDiagnose(ctx context.Context, req Request) (Result, bool, err
 
 	if !utf8.Valid(payload) {
 		return Result{}, true, fmt.Errorf("invalid AI response: body must be valid UTF-8")
+	}
+	if !jsoncheck.ValidSurrogatePairs(payload) {
+		return Result{}, true, fmt.Errorf("invalid AI response: body contains an invalid Unicode escape or unpaired surrogate")
 	}
 	var decoded struct {
 		Result

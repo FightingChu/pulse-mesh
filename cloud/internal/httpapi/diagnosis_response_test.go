@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -216,6 +218,77 @@ func TestDiagnosisRejectsInvalidAIUTF8BeforeSideEffects(t *testing.T) {
 				}
 				if aiCalls.Load() != 1 || store.Count() != 0 || len(engine.List("", true)) != 0 {
 					t.Errorf("invalid AI encoding caused side effects: AI=%d diagnoses=%d alerts=%d", aiCalls.Load(), store.Count(), len(engine.List("", true)))
+				}
+			})
+		}
+	}
+}
+
+func TestDiagnosisRejectsUnpairedAIUnicodeEscapesBeforeSideEffects(t *testing.T) {
+	for _, field := range []string{"device_id", "event_id", "unused", "key"} {
+		for _, escaped := range []string{`\ud800`, `\udc00`} {
+			t.Run(field+"/"+escaped, func(t *testing.T) {
+				const identity = "motor-\ufffd"
+				payload := map[string]any{
+					"device_id": identity, "event_id": identity, "fault": "bearing_wear",
+					"dominant_hz": 120, "peak_amplitude": 0.6,
+					"low_band": 0, "mid_band": 0.1, "high_band": 0.9,
+				}
+				if field == "key" {
+					payload["invalid-marker"] = "ignored"
+				} else {
+					payload[field] = "invalid-marker"
+				}
+				encoded, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire := strings.Replace(string(encoded), "invalid-marker", "motor-"+escaped, 1)
+				var calls atomic.Int32
+				ai := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, wire)
+				}))
+				defer ai.Close()
+				directory := t.TempDir()
+				store, err := diagnose.OpenStore(filepath.Join(directory, "diagnoses.jsonl"), 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+				engine, err := alerts.OpenStore(filepath.Join(directory, "alerts.jsonl"), time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer engine.Close()
+				client := diagnose.NewClientWithBreaker(ai.URL, time.Second, 1, time.Minute)
+				handler := httpapi.New(ingest.NewStore(), engine, client, store)
+				body, err := json.Marshal(diagnose.Request{
+					DeviceID: identity, EventID: identity, Values: make([]float64, 1024),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range []int{http.StatusBadGateway, http.StatusServiceUnavailable} {
+					response := httptest.NewRecorder()
+					handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/diagnose", bytes.NewReader(body)))
+					var result map[string]string
+					if response.Code != want || json.Unmarshal(response.Body.Bytes(), &result) != nil || result["error"] == "" {
+						t.Errorf("unpaired AI escape: status=%d body=%s, want %d", response.Code, response.Body.String(), want)
+					}
+					if want == http.StatusBadGateway && !strings.Contains(result["error"], "surrogate") {
+						t.Errorf("unpaired escape did not produce an encoding error: %v", result)
+					}
+				}
+				if calls.Load() != 1 || store.Count() != 0 || len(engine.List("", true)) != 0 {
+					t.Errorf("unpaired AI escape caused side effects: AI=%d diagnoses=%d alerts=%d", calls.Load(), store.Count(), len(engine.List("", true)))
+				}
+				for _, name := range []string{"diagnoses", "alerts"} {
+					content, err := os.ReadFile(filepath.Join(directory, name+".jsonl"))
+					if err != nil || len(content) != 0 {
+						t.Errorf("invalid response changed %s journal: bytes=%d err=%v", name, len(content), err)
+					}
 				}
 			})
 		}

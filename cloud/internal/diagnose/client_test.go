@@ -67,7 +67,7 @@ func TestDiagnoseSuccess(t *testing.T) {
 }
 
 func TestDiagnosePreservesValidUnicodeIdentities(t *testing.T) {
-	const identity = "电机-\ufffd-😀"
+	const identity = "电机-\ufffd-😀-\\ud800"
 	for _, escaped := range []bool{false, true} {
 		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			payload, err := json.Marshal(diagnose.Result{DeviceID: identity, EventID: identity, Fault: "normal"})
@@ -76,7 +76,7 @@ func TestDiagnosePreservesValidUnicodeIdentities(t *testing.T) {
 				return
 			}
 			if escaped {
-				payload = bytes.ReplaceAll(payload, []byte(identity), []byte(`\u7535\u673a-\ufffd-\ud83d\ude00`))
+				payload = bytes.ReplaceAll(payload, []byte(`电机-�-😀-\\ud800`), []byte(`\u7535\u673a-\ufffd-\ud83d\ude00-\\ud800`))
 			}
 			_, _ = writer.Write(payload)
 		}))
