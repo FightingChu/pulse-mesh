@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const statuses = ['待检查', '正常', '需跟进', '无法核实'];
 const allIds = new Set(data.routes.flatMap(r => r.points.map(p => p.id)));
 let sheet = {version: 1, shift: '', asset: '', entries: {}};
-let current = data.routes[0];
+let current;
 let dirty = false;
 let importVersion = 0;
 function el(tag, text) { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; return node; }
@@ -59,7 +59,7 @@ function updateHandoffOverview() {
   $('print-handoff').disabled = recorded === 0;
   $('followup-count').textContent = `跨路线待办（${list.children.length}）`;
 }
-function selectRoute(route, target) {
+function selectRoute(route) {
   current = route;
   $('route-title').textContent = route.title; $('area').textContent = route.area; $('purpose').textContent = route.purpose;
   $('points').replaceChildren();
@@ -92,7 +92,6 @@ function selectRoute(route, target) {
   updateProgress(); updateHandoffOverview(); listRoutes();
   if (data.reports[route.report]) $('reports').value = route.report;
   showReport();
-  if (target) { $(target)?.focus({preventScroll:true}); $(target)?.scrollIntoView(); }
 }
 function listRoutes() {
   const q = $('search').value.trim().toLocaleLowerCase(); const list = $('routes'); list.replaceChildren();
@@ -108,9 +107,11 @@ function listRoutes() {
   }
   if (!list.children.length) list.append(el('p','没有匹配的路线或检查点'));
 }
-function navigate() {
+function navigate(refresh = false) {
   const id = location.hash.slice(1); const route = data.routes.find(r => r.id === id.split('/')[0]);
-  selectRoute(route || data.routes[0], allIds.has(id) ? id : route ? 'route-workbench' : undefined);
+  if (refresh || current !== (route || data.routes[0])) selectRoute(route || data.routes[0]);
+  const target = allIds.has(id) ? id : route ? 'route-workbench' : undefined;
+  if (target) { $(target)?.focus({preventScroll:true}); $(target)?.scrollIntoView(); }
 }
 function showReport() {
   const table = $('table'); table.replaceChildren(); const report = data.reports[$('reports').value];
@@ -173,9 +174,9 @@ $('import').onchange = async event => {
     catch { throw Error('交班单不是有效的 UTF-8 文件'); }
     const restored = checkedSheet(JSON.parse(content));
     if (dirty && !window.confirm('用载入的交班单替换当前编辑的记录？请先确认交班单已保存。')) return;
-    sheet=restored; updateSheetFields(); dirty=false; navigate(); $('notice').textContent='已载入交班单';
+    sheet=restored; updateSheetFields(); dirty=false; navigate(true); $('notice').textContent='已载入交班单';
   } catch (err) { if (version === importVersion) $('notice').textContent=err.message; }
   finally { if (version === importVersion) event.target.value=''; }
 };
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
-window.addEventListener('hashchange',navigate); navigate();
+window.addEventListener('hashchange',()=>navigate()); navigate();
