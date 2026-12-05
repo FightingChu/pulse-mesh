@@ -11,12 +11,22 @@ button,.button{cursor:pointer;border:1px solid #adbfb8;border-radius:5px;padding
 .button input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
 .button:focus-within,:focus-visible{outline:3px solid #df9632;outline-offset:2px}
 main{display:grid;grid-template-columns:minmax(200px,280px) minmax(0,1fr);gap:24px;max-width:1300px;margin:auto;padding:16px}
-aside,.sheet,article,.report{background:white;border:1px solid #d6e1db;border-radius:8px;padding:16px;min-width:0}
+aside,.sheet,article,.report,.handoff-summary{background:white;border:1px solid #d6e1db;border-radius:8px;padding:16px;min-width:0}
 aside{align-self:start;position:sticky;top:8px}
 nav{max-height:68vh;overflow:auto;margin-top:12px}
 nav button{display:block;width:100%;text-align:left;margin-bottom:4px;border-color:transparent}
 nav button[aria-current=true]{background:#dcefe6;font-weight:700}
 .sheet{margin-bottom:16px}
+.handoff-summary{margin-bottom:16px}
+.handoff-summary>summary{cursor:pointer;font-size:1.2rem;font-weight:700}
+#handoff-summary-count{color:#365c4f;margin-top:8px}
+.summary-route{margin-top:16px}
+.summary-route h3{font-size:1.08rem}
+.summary-entries{list-style:none;padding:0;margin:0}
+.summary-entry{padding:10px 0;border-top:1px solid #d3dfd8;overflow-wrap:anywhere}
+.summary-status{margin-left:12px;font-weight:600}
+.summary-status[data-status="需跟进"],.summary-status[data-status="无法核实"]{color:#842e0e}
+.summary-note{white-space:pre-wrap;margin:4px 0 0}
 .sheet label{flex:1;min-width:180px}
 input,select,textarea{display:block;width:100%;border:1px solid #93aaa0;border-radius:4px;padding:6px;background:#fff;color:#18342b}
 textarea{resize:vertical}
@@ -42,7 +52,13 @@ header{align-items:start;flex-direction:column}
 @media print{body{background:white}
 header{background:white;color:black}
 main{display:block}
-.actions,aside,.report,#notice{display:none}
+.actions,aside,.report,#notice,.handoff-summary{display:none}
+body.print-handoff #route-workbench{display:none}
+body.print-handoff .handoff-summary{display:block;border:0;padding:4px}
+.handoff-summary>summary{list-style:none}
+.handoff-summary>p:not(#handoff-summary-count){display:none}
+.summary-route h3{break-after:avoid}
+.summary-entry a{color:inherit;text-decoration:none}
 article,.sheet{border:0;padding:4px}
 .point{break-inside:avoid}
 textarea{height:auto}

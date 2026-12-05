@@ -14,12 +14,24 @@ function updateProgress() {
   const follow = entries.filter(e => e?.status === '需跟进' || e?.status === '无法核实').length;
   $('progress').textContent = `已记录 ${done} / ${entries.length} 项，需跟进或复核 ${follow} 项`;
 }
-function updateFollowup() {
+function updateHandoffOverview() {
   const list = $('followup-list');
   list.replaceChildren();
+  const summary = $('handoff-summary-list');
+  summary.replaceChildren();
+  let recorded = 0, routeCount = 0;
   for (const route of data.routes) {
+    const entries = el('ul');
+    entries.className = 'summary-entries';
     for (const point of route.points) {
-      const status = sheet.entries[point.id]?.status;
+      const entry = sheet.entries[point.id];
+      if (!entry || (entry.status === statuses[0] && !entry.note)) continue;
+      const status = entry.status;
+      const row = el('li'); row.className = 'summary-entry';
+      const title = el('a', point.title); title.href = '#' + point.id;
+      const result = el('span', status); result.className = 'summary-status'; result.dataset.status = status;
+      const note = el('p', entry.note || '未填写备注'); note.className = 'summary-note';
+      row.append(title, result, note); entries.append(row); recorded++;
       if (status !== '需跟进' && status !== '无法核实') continue;
       const link = el('a', `${route.title} / ${point.title} · ${status}`);
       link.href = '#' + point.id;
@@ -27,7 +39,14 @@ function updateFollowup() {
       item.append(link);
       list.append(item);
     }
+    if (entries.children.length) {
+      const group = el('section'); group.className = 'summary-route';
+      group.append(el('h3', route.title), entries); summary.append(group); routeCount++;
+    }
   }
+  if (!recorded) summary.append(el('p', '暂无已填写记录，请先选择路线填写检查结果或载入交班单。'));
+  $('handoff-summary-count').textContent = `已填写 ${recorded} 项 · 涉及 ${routeCount} 条路线 · 需跟进或复核 ${list.children.length} 项`;
+  $('print-handoff').disabled = recorded === 0;
   $('followup-count').textContent = `跨路线待办（${list.children.length}）`;
 }
 function selectRoute(route, point) {
@@ -46,13 +65,13 @@ function selectRoute(route, point) {
     function changed() {
       if (status.value === statuses[0] && !note.value) delete sheet.entries[card.id];
       else sheet.entries[card.id] = {status:status.value, note:note.value};
-      dirty = true; paper.textContent = note.value; updateProgress();
+      dirty = true; paper.textContent = note.value; updateProgress(); updateHandoffOverview();
     }
-    status.onchange = () => { changed(); updateFollowup(); }; note.oninput = changed;
+    status.onchange = changed; note.oninput = changed;
     row.append(heading, el('p', card.observe), el('p','留证 · '+card.evidence), el('p','跟进 · '+card.action), label, evidence, paper);
     $('points').append(row);
   }
-  updateProgress(); updateFollowup(); listRoutes();
+  updateProgress(); updateHandoffOverview(); listRoutes();
   if (data.reports[route.report]) $('reports').value = route.report;
   showReport();
   if (point) $(point)?.scrollIntoView();
@@ -92,7 +111,10 @@ function updateSheetFields() {
   for (const key of ['shift','asset']) { $(key).value = sheet[key]; $('print-'+key).textContent = sheet[key]; }
 }
 for (const key of ['shift','asset']) $(key).oninput = () => { sheet[key] = $(key).value; updateSheetFields(); dirty = true; };
-$('print').onclick = () => window.print();
+$('review-handoff').onclick = () => { $('handoff-summary').open = true; $('handoff-summary').scrollIntoView(); };
+$('print').onclick = () => { document.body.classList.remove('print-handoff'); window.print(); };
+$('print-handoff').onclick = () => { document.body.classList.add('print-handoff'); window.print(); };
+window.addEventListener('afterprint', () => document.body.classList.remove('print-handoff'));
 $('export').onclick = () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'}));
   const a = el('a'); a.href = url; a.download = 'pulse-inspection-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';

@@ -236,3 +236,100 @@ test('only the latest selected handoff may update records or import status', asy
   }
   assert.deepEqual(errors, []);
 });
+
+test('handoff overview gathers records across routes and prints the selected scope', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true, acceptDownloads: true});
+  const errors = [];
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  const url = pathToFileURL(html).href;
+  await page.goto(url);
+  const [first, second] = JSON.parse(await page.locator('#dataset').textContent()).routes;
+  const point = id => page.locator(`#points [id="${id}"]`);
+  const summary = page.locator('#handoff-summary');
+  await page.locator('#review-handoff').click();
+  assert.equal(await summary.getAttribute('open'), '');
+  assert.ok((await summary.innerText()).includes('暂无已填写记录'));
+  assert.equal(await page.locator('#print-handoff').isDisabled(), true);
+  await page.locator('#shift').fill('晚班 · 陈工');
+  await page.locator('#asset').fill('东区 · motor-01 / pump-02');
+  await point(first.points[0].id).locator('select').selectOption('正常');
+  const noteOnly = '第一行\n<script>不会执行</script> & 待补充观察';
+  await point(first.points[1].id).locator('textarea').fill(noteOnly);
+  await point(first.points[2].id).locator('select').selectOption('需跟进');
+  await point(first.points[2].id).locator('textarea').fill('旧记录，待清除');
+  await page.locator('#search').fill('没有匹配的设备关键词');
+  assert.equal(await summary.locator('.summary-entry').count(), 3, 'route search hid recorded results');
+  await page.locator('#search').fill('');
+  await page.locator('#routes').getByRole('button', {name: second.title, exact: true}).click();
+  await point(second.points[0].id).locator('select').selectOption('无法核实');
+  await point(second.points[0].id).locator('textarea').fill('设备运行中\n下班复测');
+  assert.equal(await page.locator('#handoff-summary-count').textContent(), '已填写 4 项 · 涉及 2 条路线 · 需跟进或复核 2 项');
+  assert.deepEqual(await summary.locator('h3').allTextContents(), [first.title, second.title]);
+  assert.deepEqual(await summary.locator('.summary-status').allTextContents(), ['正常', '待检查', '需跟进', '无法核实']);
+  assert.deepEqual(await summary.locator('.summary-note').allTextContents(), ['未填写备注', noteOnly, '旧记录，待清除', '设备运行中\n下班复测']);
+  assert.equal(await summary.locator('script').count(), 0);
+  await summary.locator(`a[href="#${first.points[2].id}"]`).click();
+  assert.equal(await page.locator('#route-title').textContent(), first.title);
+  assert.equal(await point(first.points[2].id).locator('textarea').inputValue(), '旧记录，待清除');
+  await point(first.points[2].id).locator('select').selectOption('待检查');
+  await point(first.points[2].id).locator('textarea').fill('');
+  assert.equal(await page.locator('#handoff-summary-count').textContent(), '已填写 3 项 · 涉及 2 条路线 · 需跟进或复核 1 项');
+  assert.equal(await summary.locator('.summary-entry').count(), 3);
+  assert.equal(await page.locator('#followup-list li').count(), 1);
+  assert.equal(await page.locator('#print-handoff').isEnabled(), true);
+
+  // Observe the button's scope while leaving PDF generation to the real browser.
+  await page.evaluate(() => { window.printCalls = []; window.print = () => window.printCalls.push(document.body.classList.contains('print-handoff')); });
+  await page.locator('#print-handoff').click();
+  await page.emulateMedia({media: 'print'});
+  assert.equal(await summary.isVisible(), true);
+  assert.equal(await page.locator('#route-workbench').isVisible(), false);
+  assert.equal(await summary.locator('.summary-entry').count(), 3);
+  assert.equal(await page.locator('#print-shift').innerText(), '晚班 · 陈工');
+  assert.equal(await page.locator('#print-asset').innerText(), '东区 · motor-01 / pump-02');
+  await page.pdf({format: 'A4'});
+  assert.equal(await page.locator('body').evaluate(body => body.classList.contains('print-handoff')), false);
+  await page.emulateMedia({media: 'screen'});
+  await page.locator('#print').click();
+  await page.emulateMedia({media: 'print'});
+  assert.equal(await summary.isVisible(), false);
+  assert.equal(await page.locator('#route-workbench').isVisible(), true);
+  await page.pdf({format: 'A4'});
+  await page.emulateMedia({media: 'screen'});
+  assert.deepEqual(await page.evaluate(() => window.printCalls), [true, false]);
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const download = await downloading;
+  assert.equal(await download.failure(), null);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  const saved = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  assert.deepEqual(saved, {
+    version: 1, shift: '晚班 · 陈工', asset: '东区 · motor-01 / pump-02', entries: {
+      [first.points[0].id]: {status: '正常', note: ''},
+      [first.points[1].id]: {status: '待检查', note: noteOnly},
+      [second.points[0].id]: {status: '无法核实', note: '设备运行中\n下班复测'},
+    },
+  });
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), true, 'printing removed unsaved edit protection');
+  saved.entries[first.points[3].id] = {status: '待检查', note: ''};
+  const restored = await context.newPage();
+  restored.setDefaultTimeout(6000);
+  await restored.goto(url);
+  await restored.locator('#import').setInputFiles({name: 'existing-v1.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved))});
+  await restored.getByText('已载入交班单', {exact: true}).waitFor();
+  await restored.locator('#review-handoff').click();
+  assert.equal(await restored.locator('#handoff-summary-count').textContent(), '已填写 3 项 · 涉及 2 条路线 · 需跟进或复核 1 项');
+  assert.deepEqual(await restored.locator('#handoff-summary-list').locator('.summary-note').allTextContents(), ['未填写备注', noteOnly, '设备运行中\n下班复测']);
+  await restored.setViewportSize({width: 390, height: 844});
+  assert.equal(await restored.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'overview overflowed on a phone screen');
+  assert.deepEqual(errors, []);
+});
