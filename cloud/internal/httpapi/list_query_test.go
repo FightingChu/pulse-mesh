@@ -37,6 +37,11 @@ func TestListQueriesRejectMalformedEncodingWithoutDroppingFilters(t *testing.T) 
 			"device=%zz", "device=%", "device=motor-02;limit=1",
 			"device=motor-02&limit=%zz",
 			"device=motor-02&%zz=ignored",
+			"device=%FF", "device=%E7", "device=%C0%AF", "device=%ED%A0%80",
+			"device%FF=motor-02", "device=motor-02&unused=%FF",
+			"device=motor-02&unused=ok&unused=%FF",
+			"device=motor-02&%FF=ignored", "device=motor-02&unused=\xff",
+			"device=motor-02&\xff=ignored",
 		} {
 			t.Run(endpoint+"?"+query, func(t *testing.T) {
 				response := httptest.NewRecorder()
@@ -50,7 +55,8 @@ func TestListQueriesRejectMalformedEncodingWithoutDroppingFilters(t *testing.T) 
 				}
 			})
 		}
-		for _, query := range []string{"", "device=" + url.QueryEscape(device) + "&limit=1&include_acked=1"} {
+		for _, query := range []string{"", "device=" + url.QueryEscape(device) + "&limit=1&include_acked=1",
+			"device=" + url.QueryEscape(device) + "&" + url.QueryEscape("备注😀") + "=" + url.QueryEscape("� %FF") + "&unused=one&unused=two"} {
 			t.Run(endpoint+"/valid/"+query, func(t *testing.T) {
 				response := httptest.NewRecorder()
 				handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, endpoint+"?"+query, nil))

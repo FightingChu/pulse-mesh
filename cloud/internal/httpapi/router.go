@@ -91,7 +91,7 @@ func New(store *ingest.Store, engine *alerts.Engine, ai *diagnose.Client, diagno
 				"alert":  created,
 			})
 		case http.MethodGet:
-			query, err := url.ParseQuery(r.URL.RawQuery)
+			query, err := parseListQuery(r.URL.RawQuery)
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid query encoding"})
 				return
@@ -167,7 +167,7 @@ func New(store *ingest.Store, engine *alerts.Engine, ai *diagnose.Client, diagno
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 			return
 		}
-		query, err := url.ParseQuery(r.URL.RawQuery)
+		query, err := parseListQuery(r.URL.RawQuery)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid query encoding"})
 			return
@@ -321,7 +321,7 @@ func New(store *ingest.Store, engine *alerts.Engine, ai *diagnose.Client, diagno
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 			return
 		}
-		query, err := url.ParseQuery(r.URL.RawQuery)
+		query, err := parseListQuery(r.URL.RawQuery)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid query encoding"})
 			return
@@ -436,6 +436,24 @@ func processSamples(store *ingest.Store, engine *alerts.Engine, samples []ingest
 		return added, nil, err
 	}
 	return added, created, nil
+}
+
+func parseListQuery(raw string) (url.Values, error) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return nil, err
+	}
+	for name, values := range query {
+		if !utf8.ValidString(name) {
+			return nil, errors.New("query names must be valid UTF-8")
+		}
+		for _, value := range values {
+			if !utf8.ValidString(value) {
+				return nil, errors.New("query values must be valid UTF-8")
+			}
+		}
+	}
+	return query, nil
 }
 
 func queryLimit(query url.Values, defaultLimit int) (int, error) {
