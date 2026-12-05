@@ -242,6 +242,29 @@ test('printed handoffs preserve complete shift and asset fields', async t => {
   for await (const chunk of await download.createReadStream()) chunks.push(chunk);
   assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), multiline);
   for (const key of ['shift', 'asset']) assert.equal(await page.locator('#' + key).getAttribute('maxlength'), '160');
+
+  const card = page.locator('#points .point').first();
+  const note = '工单标识\nPM-' + 'ABC0123456789'.repeat(20) + '-END-004\n末尾责任人：夜班刘工';
+  await card.locator('textarea').fill(note);
+  await page.emulateMedia({media: 'print'});
+  const printedNote = card.locator('.print-note');
+  assert.equal(await printedNote.textContent(), note);
+  assert.ok(await printedNote.evaluate(node => node.scrollWidth <= node.clientWidth), 'printed note overflowed its column');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'long note widened the printed page');
+  await page.pdf({format: 'A4'});
+  await page.emulateMedia({media: 'screen'});
+  assert.equal(await card.locator('textarea').inputValue(), note);
+  assert.equal(await printedNote.isVisible(), false);
+  const noteDownloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const noteDownload = await noteDownloading;
+  assert.equal(await noteDownload.failure(), null);
+  const noteChunks = [];
+  for await (const chunk of await noteDownload.createReadStream()) noteChunks.push(chunk);
+  const id = await card.getAttribute('id');
+  assert.deepEqual(JSON.parse(Buffer.concat(noteChunks).toString('utf8')), {
+    ...multiline, entries: {[id]: {status: '待检查', note}},
+  });
   assert.deepEqual(errors, []);
 });
 
