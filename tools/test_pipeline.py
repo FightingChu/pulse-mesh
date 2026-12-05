@@ -127,6 +127,81 @@ class PipelineTest(unittest.TestCase):
                 )
             }
 
+        def check_workbench(name, journals, saved):
+            copied = workspace / name
+            copied.mkdir()
+            for path, content in journals.items():
+                (copied / path.name).write_bytes(content)
+
+            def timestamp(value):
+                self.assertTrue(value.endswith("Z"), "pipeline timestamps must be UTC")
+                whole, _, fraction = value[:-1].partition(".")
+                return whole + "." + fraction.ljust(9, "0") + "Z"
+
+            devices = sorted({item["device_id"] for items in saved.values() for item in items})
+            for index, device in enumerate([None, *devices]):
+                with self.subTest(workbench=name, device=device):
+                    output = copied / f"scope-{index}.html"
+                    arguments = [] if device is None else ["--device", device]
+                    completed = subprocess.run(
+                        [sys.executable, "-X", "utf8", str(Path(__file__).resolve().parents[1] / "inspection" / "workbench.py"),
+                         "--journals", str(copied), "--output", str(output), *arguments],
+                        capture_output=True, text=True, encoding="utf-8", timeout=20,
+                        creationflags=creation_flags,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                    page = output.read_text(encoding="utf-8")
+                    self.assertTrue(page.rstrip().endswith("</html>"))
+                    data = json.loads(page.split('id="dataset">', 1)[1].split("</script>", 1)[0])
+                    self.assertEqual(data["device"], device or "全部设备")
+                    reports = data["reports"]
+                    selected = {
+                        kind: [item for item in items if device is None or item["device_id"] == device]
+                        for kind, items in saved.items()
+                    }
+                    inventory = {
+                        identity: [sum(item["device_id"] == identity for item in selected[kind])
+                                   for kind in ("samples", "diagnoses", "alerts")]
+                        for identity in devices if device is None or identity == device
+                    }
+                    self.assertEqual({row[0]: row[1:4] for row in reports["inventory"]["rows"]}, inventory)
+                    for report in reports.values():
+                        self.assertFalse(report["truncated"])
+                        if device is not None:
+                            self.assertTrue(all(row[0] == device for row in report["rows"]))
+                    for kind, report, time_field in [("samples", "sample-last", "ts"),
+                                                     ("diagnoses", "diagnosis-latest", "diagnosed_at")]:
+                        latest = {}
+                        for item in selected[kind]:
+                            key = (item["device_id"], item["metric"]) if kind == "samples" else item["device_id"]
+                            if key not in latest or timestamp(item[time_field]) > timestamp(latest[key][time_field]):
+                                latest[key] = item
+                        if kind == "samples":
+                            actual = {(row[0], row[1]): row[2:] for row in reports[report]["rows"]}
+                            expected = {key: [item["value"], timestamp(item["ts"]), item["event_id"]]
+                                        for key, item in latest.items()}
+                        else:
+                            actual = {row[0]: row[1:] for row in reports[report]["rows"]}
+                            expected = {key: [item["fault"], item["dominant_hz"], item["peak_amplitude"],
+                                              timestamp(item["diagnosed_at"]), item["event_id"]]
+                                        for key, item in latest.items()}
+                        self.assertEqual(actual, expected)
+                    self.assertEqual(
+                        {row[1]: row for row in reports["alerts-open"]["rows"]},
+                        {item["id"]: [item["device_id"], item["id"], item["level"], item["metric"],
+                                      item["message"], timestamp(item["created_at"]), item["event_id"]]
+                         for item in selected["alerts"] if not item["acked"]},
+                    )
+                    self.assertEqual(
+                        {row[1]: row[:5] for row in reports["ack-turnaround"]["rows"]},
+                        {item["id"]: [item["device_id"], item["id"], item["level"],
+                                      timestamp(item["created_at"]), timestamp(item["acked_at"])]
+                         for item in selected["alerts"] if item["acked"]},
+                    )
+                    for path, content in journals.items():
+                        self.assertEqual(path.read_bytes(), content, "workbench changed source " + path.name)
+                        self.assertEqual((copied / path.name).read_bytes(), content, "workbench changed copy " + path.name)
+
         offline_run = run_edge()
         self.assertIn("cached for retry: batch samples=1", offline_run.stdout.splitlines())
         self.assertIn("cached for retry: diagnosis points=1024", offline_run.stdout.splitlines())
@@ -214,6 +289,7 @@ class PipelineTest(unittest.TestCase):
         for path, content in journals.items():
             self.assertEqual(path.read_bytes(), content, "competing process changed " + path.name)
         stop_cloud(cloud)
+        check_workbench("large-diagnosis-report", journals, saved)
         cloud = start_cloud("cloud-restored.log")
         self.assertEqual(snapshot(), saved)
         restored_journals = {path: path.read_bytes() for path in journals}
@@ -267,6 +343,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual({path.name for path in firmware_journals},
                          {"samples.jsonl", "diagnoses.jsonl", "alerts.jsonl"})
         stop_cloud(cloud)
+        check_workbench("firmware-report", firmware_journals, firmware_saved)
         cloud = start_cloud("cloud-firmware-restored.log")
         retried = run_edge("--stdin", input=firmware_wire.decode("utf-8"))
         self.assertIn("input requests: forwarded=51, cached=0", retried.stdout.splitlines())
