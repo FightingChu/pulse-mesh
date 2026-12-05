@@ -11,6 +11,7 @@ button,.button{cursor:pointer;border:1px solid #adbfb8;border-radius:5px;padding
 .button input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
 .button:focus-within,:focus-visible{outline:3px solid #df9632;outline-offset:2px}
 main{display:grid;grid-template-columns:minmax(200px,280px) minmax(0,1fr);gap:24px;max-width:1300px;margin:auto;padding:16px}
+main>section{overflow-anchor:none}
 aside,.sheet,article,.report,.handoff-summary{background:white;border:1px solid #d6e1db;border-radius:8px;padding:16px;min-width:0}
 aside{align-self:start;position:sticky;top:8px}
 nav{max-height:68vh;overflow:auto;margin-top:12px}
@@ -54,8 +55,15 @@ header{align-items:start;flex-direction:column}
 header{background:white;color:black}
 main{display:block}
 .actions,aside,.report,#notice,.handoff-summary{display:none}
-body.print-handoff #route-workbench{display:none}
+body.print-handoff #route-workbench,body.print-report #route-workbench{display:none}
 body.print-handoff .handoff-summary{display:block;border:0;padding:4px}
+body.print-report .report{display:block;border:0;padding:4px;margin:0}
+.report label{display:none}
+.report .print-note{overflow-wrap:anywhere}
+#table{overflow:visible}
+#table table{table-layout:fixed;font-size:.8rem}
+#table td,#table th{padding:4px;overflow-wrap:anywhere;white-space:pre-wrap}
+#table tr{break-inside:avoid}
 .handoff-summary>summary{list-style:none}
 .handoff-summary>p:not(#handoff-summary-count){display:none}
 .summary-route h3{break-after:avoid}

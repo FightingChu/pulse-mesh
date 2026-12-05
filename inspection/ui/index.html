@@ -10,7 +10,7 @@
 <section><div class="sheet"><label>班次 / 人员<textarea id="shift" rows="2" maxlength="160" placeholder="如：日班 · 王工"></textarea><span id="print-shift" class="print-note"></span></label><label>现场 / 设备标识<textarea id="asset" rows="2" maxlength="160" placeholder="本张交班单的巡检范围，可逐行填写"></textarea><span id="print-asset" class="print-note"></span></label></div>
 <details id="handoff-summary" class="handoff-summary"><summary>交班汇总</summary><p id="handoff-summary-count"></p><p>仅汇总已填写的检查点；未填写项不表示已完成。点击检查点名称可返回修改。</p><div class="actions"><button id="print-handoff">打印交班汇总</button></div><div id="handoff-summary-list"></div></details>
 <article id="route-workbench"><p id="area"></p><h2 id="route-title"></h2><p id="purpose"></p><p id="progress"></p><div id="points"></div></article>
-<section class="report"><h2>日志报表</h2><label>选择报表<select id="reports"></select></label><p id="source"></p><label>筛选当前报表<input id="report-search" type="search" placeholder="设备、指标、事件或其他列内容"></label><p id="report-count" role="status" aria-live="polite"></p><div id="table"></div></section></section></main>
+<section class="report"><h2>日志报表</h2><h3 id="print-report-title" class="print-note"></h3><label>选择报表<select id="reports"></select></label><p id="source"></p><label>筛选当前报表<input id="report-search" type="search" placeholder="设备、指标、事件或其他列内容"></label><p id="print-report-filter" class="print-note"></p><p id="report-count" role="status" aria-live="polite"></p><div class="actions"><button id="print-report">打印当前报表</button></div><div id="table"></div></section></section></main>
 <script type="application/json" id="dataset"><!-- DATA --></script>
 <script>/* APP */</script>
 </html>

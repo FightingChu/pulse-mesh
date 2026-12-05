@@ -98,6 +98,8 @@ function navigate() {
 function showReport() {
   const table = $('table'); table.replaceChildren(); const report = data.reports[$('reports').value];
   $('report-search').disabled = !report; $('report-count').textContent = '';
+  $('print-report').disabled = !report; $('print-report-title').textContent = report?.title || '';
+  $('print-report-filter').textContent = `筛选关键词 · ${$('report-search').value.trim() || '未筛选'}`;
   $('source').textContent = report ? `日志范围 · ${data.device} · 时间为 UTC` : '生成时提供 --journals 即可查看日志报表。';
   if (!report) return;
   const query = $('report-search').value.trim().toLocaleLowerCase();
@@ -118,9 +120,15 @@ function updateSheetFields() {
 }
 for (const key of ['shift','asset']) $(key).oninput = () => { sheet[key] = $(key).value; updateSheetFields(); dirty = true; };
 $('review-handoff').onclick = () => { $('handoff-summary').open = true; $('handoff-summary').scrollIntoView(); };
-$('print').onclick = () => { document.body.classList.remove('print-handoff'); window.print(); };
-$('print-handoff').onclick = () => { document.body.classList.add('print-handoff'); window.print(); };
-window.addEventListener('afterprint', () => document.body.classList.remove('print-handoff'));
+function printView(view) {
+  document.body.classList.remove('print-handoff', 'print-report');
+  if (view) document.body.classList.add(view);
+  window.print();
+}
+$('print').onclick = () => printView();
+$('print-handoff').onclick = () => printView('print-handoff');
+$('print-report').onclick = () => printView('print-report');
+window.addEventListener('afterprint', () => document.body.classList.remove('print-handoff', 'print-report'));
 $('export').onclick = () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'}));
   const a = el('a'); a.href = url; a.download = 'pulse-inspection-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
