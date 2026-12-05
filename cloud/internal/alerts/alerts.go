@@ -18,6 +18,7 @@ import (
 
 	"pulse-mesh/cloud/internal/ingest"
 	"pulse-mesh/cloud/internal/journal"
+	"pulse-mesh/cloud/internal/jsoncheck"
 )
 
 type Alert struct {
@@ -109,6 +110,9 @@ func (e *Engine) load(file *os.File) error {
 		}
 		if !utf8.Valid(scanner.Bytes()) {
 			return fmt.Errorf("decode alert store: record must be valid UTF-8")
+		}
+		if !jsoncheck.ValidSurrogatePairs(scanner.Bytes()) {
+			return fmt.Errorf("decode alert store: record contains an invalid Unicode escape or unpaired surrogate")
 		}
 		var record journalRecord
 		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {

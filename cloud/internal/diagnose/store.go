@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"pulse-mesh/cloud/internal/journal"
+	"pulse-mesh/cloud/internal/jsoncheck"
 )
 
 type Store struct {
@@ -69,6 +70,9 @@ func (s *Store) load(file *os.File) error {
 		}
 		if !utf8.Valid(scanner.Bytes()) {
 			return fmt.Errorf("decode diagnosis store: record must be valid UTF-8")
+		}
+		if !jsoncheck.ValidSurrogatePairs(scanner.Bytes()) {
+			return fmt.Errorf("decode diagnosis store: record contains an invalid Unicode escape or unpaired surrogate")
 		}
 		var result *Result
 		if err := json.Unmarshal(scanner.Bytes(), &result); err != nil {

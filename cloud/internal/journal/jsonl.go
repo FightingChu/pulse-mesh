@@ -9,6 +9,8 @@ import (
 	"os"
 	"sync"
 	"unicode/utf8"
+
+	"pulse-mesh/cloud/internal/jsoncheck"
 )
 
 const scanChunk = 4096
@@ -93,6 +95,9 @@ func repairTailRecord(file *os.File, start, size int64) (bool, error) {
 			}
 			if !json.Valid(tail) {
 				return false, fmt.Errorf("journal tail contains non-JSON whitespace")
+			}
+			if !jsoncheck.ValidSurrogatePairs(tail) {
+				return false, fmt.Errorf("journal tail contains an invalid Unicode escape or unpaired surrogate")
 			}
 			if _, err := file.Seek(0, io.SeekEnd); err != nil {
 				return false, err
