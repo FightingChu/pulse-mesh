@@ -163,6 +163,79 @@ test('damaged UTF-8 handoffs cannot replace current records', async t => {
   assert.deepEqual(errors, []);
 });
 
+test('invalid handoffs identify the bad field without replacing any current record', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({offline: true, acceptDownloads: true});
+  const errors = [], dialogs = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
+  page.setDefaultTimeout(6000);
+  await page.goto(pathToFileURL(html).href);
+  const [first, second] = JSON.parse(await page.locator('#dataset').textContent()).routes[0].points;
+  const card = page.locator(`#points [id="${first.id}"]`);
+  await page.locator('#shift').fill('现场班次');
+  await page.locator('#asset').fill('motor-01');
+  await card.locator('select').selectOption('需跟进');
+  await card.locator('textarea').fill('现场备注保留');
+  const base = {version: 1, shift: '拟载入班次', asset: 'pump-02', entries: {[first.id]: {status: '正常', note: '不得部分覆盖'}}};
+  const badEntry = entry => ({...base, entries: {...base.entries, [second.id]: entry}});
+  const unknown = '<img src=x onerror=alert(1)>/' + 'x'.repeat(200);
+  const cases = [
+    ['{"version":1', '交班单不是有效的 JSON 文件，请检查文件是否完整'],
+    [JSON.stringify([]), '交班单格式错误：顶层需要 JSON 对象'],
+    [JSON.stringify({...base, version: 2}), '交班单版本不支持：请使用 version 1 的交班单'],
+    [JSON.stringify({...base, shift: null}), '交班单 shift（班次 / 人员）需要文本'],
+    [JSON.stringify({...base, asset: 'a'.repeat(161)}), '交班单 asset（现场 / 设备标识）超过 160 字符限制'],
+    [JSON.stringify({...base, entries: []}), '交班单 entries（检查记录）需要 JSON 对象'],
+    [JSON.stringify(badEntry(null)), `检查点 ${second.id}：记录需要 JSON 对象`],
+    [JSON.stringify(badEntry({status: '已完成', note: ''})), `检查点 ${second.id}：检查结果 status 无效`],
+    [JSON.stringify(badEntry({status: '正常', note: 0})), `检查点 ${second.id}：现场记录 note 需要文本`],
+    [JSON.stringify(badEntry({status: '正常', note: '证'.repeat(4001)})), `检查点 ${second.id}：现场记录 note 超过 4000 字符限制`],
+    [JSON.stringify({...base, entries: {...base.entries, [unknown]: {status: '正常', note: ''}}}), `交班单含未知检查点：${unknown.slice(0, 80)}…；请核对工作台版本`],
+  ];
+  for (const [content, message] of cases) {
+    await page.locator('#import').setInputFiles({name: 'invalid-handoff.json', mimeType: 'application/json', buffer: Buffer.from(content)});
+    await page.waitForFunction(() => document.getElementById('import').value === '');
+    assert.equal(await page.locator('#notice').textContent(), message);
+    assert.equal(await page.locator('#shift').inputValue(), '现场班次');
+    assert.equal(await page.locator('#asset').inputValue(), 'motor-01');
+    assert.equal(await card.locator('select').inputValue(), '需跟进');
+    assert.equal(await card.locator('textarea').inputValue(), '现场备注保留');
+    assert.equal(await page.locator('.summary-note').textContent(), '现场备注保留');
+  }
+  assert.deepEqual(dialogs, [], 'invalid content reached replacement confirmation');
+  assert.equal(await page.locator('#notice img, #notice script').count(), 0);
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'long error expanded the phone layout');
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), true);
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const download = await downloading;
+  assert.equal(await download.failure(), null);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), {
+    version: 1, shift: '现场班次', asset: 'motor-01', entries: {[first.id]: {status: '需跟进', note: '现场备注保留'}},
+  });
+  page.removeAllListeners('dialog');
+  const valid = {...base, shift: '班'.repeat(160), asset: '设'.repeat(160), entries: {[first.id]: {status: '正常', note: '证'.repeat(4000)}}};
+  const confirming = page.waitForEvent('dialog');
+  await page.locator('#import').setInputFiles({name: 'valid-handoff.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(valid))});
+  const dialog = await confirming;
+  assert.equal(dialog.type(), 'confirm');
+  await dialog.accept();
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  assert.equal(await page.locator('#shift').inputValue(), valid.shift);
+  assert.equal(await page.locator('#asset').inputValue(), valid.asset);
+  assert.equal(await card.locator('textarea').inputValue(), valid.entries[first.id].note);
+  assert.deepEqual(errors, []);
+});
+
 test('printed handoffs preserve complete shift and asset fields', async t => {
   const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
   const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});

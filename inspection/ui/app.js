@@ -170,10 +170,20 @@ $('export').onclick = () => {
   $('notice').textContent = '已请求下载交班单，请在下载目录确认文件。';
 };
 function checkedSheet(obj) {
-  if (!obj || obj.version!==1 || typeof obj.shift!=='string' || typeof obj.asset!=='string' || obj.shift.length>160 || obj.asset.length>160 || !obj.entries || Array.isArray(obj.entries) || typeof obj.entries!=='object') throw Error('交班单格式错误');
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw Error('交班单格式错误：顶层需要 JSON 对象');
+  if (obj.version !== 1) throw Error('交班单版本不支持：请使用 version 1 的交班单');
+  for (const [key, label] of [['shift', '班次 / 人员'], ['asset', '现场 / 设备标识']]) {
+    if (typeof obj[key] !== 'string') throw Error(`交班单 ${key}（${label}）需要文本`);
+    if (obj[key].length > 160) throw Error(`交班单 ${key}（${label}）超过 160 字符限制`);
+  }
+  if (!obj.entries || Array.isArray(obj.entries) || typeof obj.entries !== 'object') throw Error('交班单 entries（检查记录）需要 JSON 对象');
   const entries = {};
   for (const [key,entry] of Object.entries(obj.entries)) {
-    if (!allIds.has(key) || !entry || !statuses.includes(entry.status) || typeof entry.note!=='string' || entry.note.length>4000) throw Error('交班单含未知检查点或无效记录');
+    if (!allIds.has(key)) throw Error(`交班单含未知检查点：${key.slice(0, 80)}${key.length > 80 ? '…' : ''}；请核对工作台版本`);
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw Error(`检查点 ${key}：记录需要 JSON 对象`);
+    if (!statuses.includes(entry.status)) throw Error(`检查点 ${key}：检查结果 status 无效`);
+    if (typeof entry.note !== 'string') throw Error(`检查点 ${key}：现场记录 note 需要文本`);
+    if (entry.note.length > 4000) throw Error(`检查点 ${key}：现场记录 note 超过 4000 字符限制`);
     entries[key] = {status:entry.status,note:entry.note};
   }
   return {version:1,shift:obj.shift,asset:obj.asset,entries};
@@ -188,7 +198,10 @@ $('import').onchange = async event => {
     let content;
     try { content = new TextDecoder('utf-8', {fatal:true}).decode(bytes); }
     catch { throw Error('交班单不是有效的 UTF-8 文件'); }
-    const restored = checkedSheet(JSON.parse(content));
+    let parsed;
+    try { parsed = JSON.parse(content); }
+    catch { throw Error('交班单不是有效的 JSON 文件，请检查文件是否完整'); }
+    const restored = checkedSheet(parsed);
     if (dirty && !window.confirm('用载入的交班单替换当前编辑的记录？请先确认交班单已保存。')) return;
     sheet=restored; updateSheetFields(); dirty=false; navigate(true); $('notice').textContent='已载入交班单';
   } catch (err) { if (version === importVersion) $('notice').textContent=err.message; }
