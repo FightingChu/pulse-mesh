@@ -58,6 +58,8 @@ def compare_timestamps(left, right):
 
 def stamp(record, name):
     source = text(record, name)
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])', source):
+        raise ValueError(f'{name} 需要带时区的完整日志时间，格式为 YYYY-MM-DDTHH:MM:SS[.小数]Z 或 ±HH:MM 偏移')
     if source[11:13] == '24':
         raise ValueError(f'{name} 小时需要在 00..23 范围内')
     # A 400-year Gregorian cycle preserves leap days while keeping datetime in range.

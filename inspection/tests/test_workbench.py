@@ -109,6 +109,8 @@ class WorkbenchTest(unittest.TestCase):
             ('zero', '0000-01-01T00:00:00Z', '0000-01-01T00:00:00.000000000Z'),
             ('leap', '0000-02-29T12:00:00.123456789Z', '0000-02-29T12:00:00.123456789Z'),
             ('offset', '0001-01-01T00:00:00+23:59', '0000-12-31T00:01:00.000000000Z'),
+            ('comma', '2026-12-05T04:00:00,123456789+08:00', '2026-12-04T20:00:00.123456789Z'),
+            ('extended', '2026-12-05T04:00:00.123456789012Z', '2026-12-05T04:00:00.123456789Z'),
             ('last', '9999-12-31T23:59:59Z', '9999-12-31T23:59:59.000000000Z'),
             ('late', '9999-12-31T23:59:59.123456789-23:59', '10000-01-01T23:58:59.123456789Z'),
         ]
@@ -150,7 +152,10 @@ class WorkbenchTest(unittest.TestCase):
     def test_invalid_calendar_dates_are_rejected_without_changing_logs(self):
         for timestamp in ['0000-02-30T00:00:00Z', '0100-02-29T00:00:00Z',
                           '0000-13-01T00:00:00Z', '0000-01-01T00:00:00',
-                          '9999-12-31T24:00:00Z', '2026-02-29T00:00:00Z']:
+                          '9999-12-31T24:00:00Z', '2026-02-29T00:00:00Z',
+                          '2026-12-05T04:00:00.123456789+00:00:30',
+                          '2026-12-05T04:00Z', '2026-12-05 04:00:00Z',
+                          '20261205T040000Z', '2026-12-05T04:00:00+23:60']:
             with self.subTest(timestamp=timestamp):
                 self.write('samples', [{**self.sample, 'ts':timestamp}])
                 path = self.folder/'samples.jsonl'
@@ -158,6 +163,35 @@ class WorkbenchTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, r'samples\.jsonl:1:'):
                     load_copy(self.folder)
                 self.assertEqual(path.read_bytes(), original)
+
+    def test_timestamp_format_validation_covers_all_journal_fields(self):
+        invalid = '2026-12-05T04:00:00.123456789+00:00:30'
+        diagnosis = json.loads((self.folder/'diagnoses.jsonl').read_text(encoding='utf-8'))
+        cases = [
+            ('samples', 'ts', [{**self.sample, 'ts': invalid}], 1),
+            ('diagnoses', 'diagnosed_at', [{**diagnosis, 'diagnosed_at': invalid}], 1),
+            ('alerts', 'created_at', [dict(type='create', alert={**self.alert, 'created_at': invalid})], 1),
+            ('alerts', 'acked_at', [dict(type='create', alert={**self.alert, 'acked': True, 'acked_at': invalid})], 1),
+            ('alerts', 'seen_at', [dict(type='create', alert=self.alert), dict(type='ack', id='a1', seen_at=invalid)], 2),
+        ]
+        for name, field, records, line in cases:
+            with self.subTest(journal=name, field=field):
+                path = self.folder/(name+'.jsonl')
+                original = path.read_bytes()
+                self.write(name, records)
+                hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+                with self.assertRaisesRegex(ValueError, rf'{name}\.jsonl:{line}: {field}'):
+                    load_copy(self.folder)
+                output = self.folder/f'{name}-{field}.html'
+                result = subprocess.run([sys.executable, '-X', 'utf8', str(ROOT/'workbench.py'),
+                                         '--journals', str(self.folder), '--output', str(output)],
+                                        capture_output=True, text=True, encoding='utf-8')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'{name}.jsonl:{line}: {field}', result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertFalse(output.exists())
+                self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in hashes.items()))
+                path.write_bytes(original)
 
     def test_duration_reports_round_the_elapsed_nanoseconds(self):
         cases = [
