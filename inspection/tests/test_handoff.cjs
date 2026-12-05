@@ -392,3 +392,72 @@ test('handoff overview gathers records across routes and prints the selected sco
   assert.equal(await restored.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'overview overflowed on a phone screen');
   assert.deepEqual(errors, []);
 });
+
+test('record searches follow edited and imported notes across routes', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true, acceptDownloads: true});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
+  await page.goto(pathToFileURL(html).href);
+  const [first, second] = JSON.parse(await page.locator('#dataset').textContent()).routes;
+  const point = id => page.locator(`#points [id="${id}"]`);
+  const firstLabel = `${first.title} · ${first.points[0].title}`;
+  const secondLabel = `${second.title} · ${second.points[0].title}`;
+  await point(first.points[0].id).locator('textarea').fill('工单 PM-20261205-003，夜班复测。');
+  await page.locator('#routes').getByRole('button', {name: second.title, exact: true}).click();
+  await point(second.points[0].id).locator('select').selectOption('需跟进');
+  await point(second.points[0].id).locator('textarea').fill('复核 PM-20261205-003，负责人刘工。');
+  await page.locator('#search').fill('  pm-20261205-003  ');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [firstLabel, secondLabel]);
+  assert.equal(await page.locator('.summary-entry').count(), 2, 'search filtered the handoff overview');
+  await page.locator('#routes').getByRole('button', {name: firstLabel, exact: true}).click();
+  const note = point(first.points[0].id).locator('textarea');
+  assert.equal(await note.inputValue(), '工单 PM-20261205-003，夜班复测。');
+  await note.fill('工单 PM-20261205-004，已转交设备班。');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [secondLabel]);
+  assert.equal(await note.evaluate(input => input === document.activeElement), true, 'updating results lost the editor focus');
+  await note.fill('工单 pm-20261205-003 <复测> & 刘工。');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [firstLabel, secondLabel]);
+  await page.locator('#search').fill('<复测> & 刘工');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [firstLabel]);
+  await page.locator('#search').fill('PM-20261205-003');
+  await note.fill('');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [secondLabel]);
+
+  const imported = {
+    version: 1, shift: '夜班', asset: 'motor-01 / pump-02', entries: {
+      [first.points[0].id]: {status: '待检查', note: '工单 PM-20261205-003，导入后继续检查。'},
+      [second.points[0].id]: {status: '正常', note: '已完成复测。'},
+    },
+  };
+  const confirming = page.waitForEvent('dialog');
+  await page.locator('#import').setInputFiles({name: 'record-search.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported))});
+  const dialog = await confirming;
+  assert.equal(dialog.type(), 'confirm');
+  await dialog.accept();
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  assert.equal(await page.locator('#search').inputValue(), 'PM-20261205-003');
+  assert.deepEqual(await page.locator('#routes button').allTextContents(), [firstLabel]);
+  assert.equal(await note.inputValue(), imported.entries[first.points[0].id].note);
+  assert.equal(await page.locator('.summary-entry').count(), 2);
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const download = await downloading;
+  assert.equal(await download.failure(), null);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), imported, 'search excluded records from export');
+  await page.locator('#search').fill('没有对应的工单');
+  assert.equal(await page.locator('#routes button').count(), 0);
+  await page.locator('#search').fill('');
+  assert.equal(await page.locator('#routes button').count(), JSON.parse(await page.locator('#dataset').textContent()).routes.length);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'searching marked imported records as modified');
+  assert.deepEqual(errors, []);
+});

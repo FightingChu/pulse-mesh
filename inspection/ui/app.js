@@ -66,6 +66,7 @@ function selectRoute(route, point) {
       if (status.value === statuses[0] && !note.value) delete sheet.entries[card.id];
       else sheet.entries[card.id] = {status:status.value, note:note.value};
       dirty = true; paper.textContent = note.value; updateProgress(); updateHandoffOverview();
+      if ($('search').value.trim()) listRoutes();
     }
     status.onchange = changed; note.oninput = changed;
     row.append(heading, el('p', card.observe), el('p','留证 · '+card.evidence), el('p','跟进 · '+card.action), label, evidence, paper);
@@ -80,7 +81,7 @@ function listRoutes() {
   const q = $('search').value.trim().toLocaleLowerCase(); const list = $('routes'); list.replaceChildren();
   for (const route of data.routes) {
     const routeMatch = [route.area, route.title, route.purpose].join(' ').toLocaleLowerCase().includes(q);
-    const matches = routeMatch ? [route] : route.points.filter(p => [p.title,p.observe,p.evidence,p.action].join(' ').toLocaleLowerCase().includes(q));
+    const matches = routeMatch ? [route] : route.points.filter(p => [p.title,p.observe,p.evidence,p.action,sheet.entries[p.id]?.note].join(' ').toLocaleLowerCase().includes(q));
     for (const match of matches) {
       const b = el('button', routeMatch ? route.title : `${route.title} · ${match.title}`);
       b.setAttribute('aria-current', String(current.id === route.id));

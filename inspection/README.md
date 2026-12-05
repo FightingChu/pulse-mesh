@@ -13,6 +13,8 @@ $python = 'D:\python\uv-python\cpython-3.14.7-windows-x86_64-none\python.exe'
 
 打开 HTML，填写班次、人员和设备范围，搜索设备或检查部位，逐项选择结果并填写现场证据。选择「需跟进」或「无法核实」的点会出现在跨路线待办中。页面内的编辑保存在当前标签页内存中，关闭前请导出 JSON 交班单。下一班在同版工作台点「载入交班单」选择该 JSON，即可恢复状态和备注。载入数据仅更新当前工作台，现有 version 1 交班单无需转换。
 
+搜索也覆盖各路线已填写或载入的现场备注，可用工单号、设备编号或责任人定位检查点。搜索忽略首尾空白和字母大小写，备注修改或清除后结果同步更新；点击结果返回对应检查点继续编辑。搜索不改变记录，也不缩小交班汇总或导出 JSON 的范围。
+
 点击顶部「交班汇总」，可按路线查看全部已填写的检查点、状态和备注，并统计填写项数、涉及路线数和需跟进或复核项数。结果仍为「待检查」但已填写备注的点也会纳入；未填写项不表示已完成。汇总不受路线搜索筛选影响，点击检查点名称可返回修改，修改后汇总同步更新。
 
 「打印交班汇总」输出所有路线的已填写记录及班次、人员和设备范围，长备注可跨页显示；没有记录时该按钮不可用。顶部「打印当前路线」继续输出当前路线的完整检查卡，便于现场逐项核查。
@@ -45,7 +47,7 @@ $python = 'D:\python\uv-python\cpython-3.14.7-windows-x86_64-none\python.exe'
 & $python -m unittest discover -s inspection/tests -v
 ```
 
-已有 Node.js、Playwright 和 Chrome 的环境可运行交班单浏览器回归，无需下载浏览器。`PULSE_WORKBENCH_HTML` 指向本次由 `workbench.py` 生成的 HTML，`PULSE_CHROME_EXE` 指向已安装的 Chrome；Playwright 未在默认搜索路径时，将 `NODE_PATH` 指向已有模块目录。回归覆盖浏览器拒绝下载、取消离页、取消替换、成功导出、新标签页恢复、长班次与设备范围打印、跨路线交班汇总与打印范围，以及连续选择文件时的读取乱序和失败：
+已有 Node.js、Playwright 和 Chrome 的环境可运行交班单浏览器回归，无需下载浏览器。`PULSE_WORKBENCH_HTML` 指向本次由 `workbench.py` 生成的 HTML，`PULSE_CHROME_EXE` 指向已安装的 Chrome；Playwright 未在默认搜索路径时，将 `NODE_PATH` 指向已有模块目录。回归覆盖浏览器拒绝下载、取消离页、取消替换、成功导出、新标签页恢复、长班次与设备范围打印、跨路线记录搜索、交班汇总与打印范围，以及连续选择文件时的读取乱序和失败：
 
 ```powershell
 node --test inspection/tests/test_handoff.cjs
