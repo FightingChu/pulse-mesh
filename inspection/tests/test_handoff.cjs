@@ -759,3 +759,82 @@ test('pending checkpoints track route results without treating notes as completi
   }), false, 'reviewing pending checkpoints marked imported records as modified');
   assert.deepEqual(errors, []);
 });
+
+test('keyboard navigation focuses the named route or checkpoint before editing', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
+  await page.goto(pathToFileURL(html).href);
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
+  const [first, second] = JSON.parse(await page.locator('#dataset').textContent()).routes;
+  const target = second.points[2];
+  await page.locator('#import').setInputFiles({
+    name: 'keyboard-handoff.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({version: 1, shift: '夜班', asset: 'motor-01', entries: {[target.id]: {status: '需跟进', note: '等待复测'}}})),
+  });
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  await page.locator('#followup-count').press('Enter');
+  const followup = page.locator(`#followup-list a[href="#${target.id}"]`);
+  await followup.focus();
+  await followup.press('Enter');
+  await page.waitForFunction(id => location.hash === '#' + id && document.getElementById(id), target.id);
+  const checkpoint = page.locator(`#points [id="${target.id}"]`);
+  const focused = locator => locator.evaluate(node => node === document.activeElement);
+  assert.equal(await focused(checkpoint), true, 'checkpoint navigation lost keyboard focus');
+  assert.equal(await checkpoint.getAttribute('tabindex'), '-1');
+  assert.equal(await page.getByRole('region', {name: target.title, exact: true}).count(), 1);
+  assert.equal(await checkpoint.evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
+  await page.emulateMedia({media: 'print'});
+  assert.equal(await checkpoint.isVisible(), true);
+  assert.equal(await checkpoint.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+  await page.pdf({format: 'A4'});
+  await page.emulateMedia({media: 'screen'});
+  assert.equal(await focused(checkpoint), true, 'printing disturbed the checkpoint focus');
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(checkpoint.locator('h3 a')), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(checkpoint.locator('select')), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(checkpoint.locator('textarea')), true);
+  assert.equal(await checkpoint.locator('textarea').inputValue(), '等待复测');
+
+  await page.locator('#review-handoff').click();
+  const historyLength = await page.evaluate(() => history.length);
+  const summaryLink = page.locator(`#handoff-summary a[href="#${target.id}"]`);
+  await summaryLink.focus();
+  await summaryLink.press('Enter');
+  assert.equal(await focused(checkpoint), true, 'repeating a checkpoint link did not restore focus');
+  assert.equal(await page.evaluate(() => history.length), historyLength);
+  await page.locator('#pending-count').press('Enter');
+  const pending = page.locator(`#pending-list a[href="#${second.points[0].id}"]`);
+  await pending.focus();
+  await pending.press('Enter');
+  await page.waitForFunction(id => location.hash === '#' + id && document.activeElement.id === id, second.points[0].id);
+  await page.goBack();
+  await page.waitForFunction(id => location.hash === '#' + id && document.activeElement.id === id, target.id);
+  assert.equal(await focused(checkpoint), true);
+  await page.goForward();
+  await page.waitForFunction(id => location.hash === '#' + id && document.activeElement.id === id, second.points[0].id);
+
+  const route = page.locator('#routes').getByRole('button', {name: first.title, exact: true});
+  await route.focus();
+  await route.press('Enter');
+  await page.waitForFunction(title => document.getElementById('route-title').textContent === title, first.title);
+  assert.equal(await focused(page.locator('#route-workbench')), true);
+  assert.equal(await page.getByRole('article', {name: first.title, exact: true}).count(), 1);
+  await page.emulateMedia({media: 'print'});
+  assert.equal(await page.locator('#route-workbench').evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+  await page.emulateMedia({media: 'screen'});
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(page.locator('#pending-count')), true);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'keyboard navigation marked the handoff as modified');
+  assert.deepEqual(errors, []);
+});

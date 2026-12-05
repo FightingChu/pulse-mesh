@@ -64,7 +64,9 @@ function selectRoute(route, target) {
   $('points').replaceChildren();
   for (const card of route.points) {
     const row = el('section'); row.className = 'point'; row.id = card.id;
+    row.tabIndex = -1; row.setAttribute('aria-labelledby', card.id + '-title');
     const heading = el('h3'); const link = el('a', card.title); link.href = '#' + card.id; heading.append(link);
+    heading.id = card.id + '-title';
     const status = el('select'); for (const label of statuses) status.append(new Option(label, label));
     const note = el('textarea'); note.rows = 2; note.maxLength = 4000;
     const saved = sheet.entries[card.id]; status.value = saved?.status || statuses[0]; note.value = saved?.note || '';
@@ -84,7 +86,7 @@ function selectRoute(route, target) {
   updateProgress(); updateHandoffOverview(); listRoutes();
   if (data.reports[route.report]) $('reports').value = route.report;
   showReport();
-  if (target) $(target)?.scrollIntoView();
+  if (target) { $(target)?.focus({preventScroll:true}); $(target)?.scrollIntoView(); }
 }
 function listRoutes() {
   const q = $('search').value.trim().toLocaleLowerCase(); const list = $('routes'); list.replaceChildren();
