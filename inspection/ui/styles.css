@@ -34,6 +34,7 @@ textarea{resize:vertical}
 #notice{margin:0;padding:0 16px;color:#842e0e}
 #notice:not(:empty){padding-block:8px}
 .point{border-top:1px solid #d3dfd8;padding:16px 0}
+#pending{margin-bottom:12px}
 .point,#route-workbench{scroll-margin-top:8px}
 .point h3{font-size:1.08rem}
 .point label{display:block;margin-top:8px}
@@ -54,7 +55,7 @@ header{align-items:start;flex-direction:column}
 @media print{body{background:white}
 header{background:white;color:black}
 main{display:block}
-.actions,aside,.report,#notice,.handoff-summary{display:none}
+.actions,aside,.report,#notice,.handoff-summary,#pending{display:none}
 body.print-handoff #route-workbench,body.print-report #route-workbench{display:none}
 body.print-handoff .handoff-summary{display:block;border:0;padding:4px}
 body.print-report .report{display:block;border:0;padding:4px;margin:0}

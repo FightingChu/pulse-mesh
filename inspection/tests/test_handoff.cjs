@@ -690,3 +690,72 @@ test('report filtering searches loaded columns and preserves truncation warnings
   }), true, 'printing reports removed the unsaved edit guard');
   assert.deepEqual(errors, []);
 });
+
+test('pending checkpoints track route results without treating notes as completion', async t => {
+  const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true, acceptDownloads: true});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(6000);
+  await page.goto(pathToFileURL(html).href);
+  const [first, second] = JSON.parse(await page.locator('#dataset').textContent()).routes;
+  const pending = page.locator('#pending-list');
+  const point = id => page.locator(`#points [id="${id}"]`);
+  const count = () => page.locator('#pending-count').textContent();
+  await page.locator('#pending-count').click();
+  assert.equal(await count(), `本路线待检查（${first.points.length}）`);
+  assert.deepEqual(await pending.locator('a').allTextContents(), first.points.map(p => p.title));
+  await point(first.points[0].id).locator('textarea').fill('已写工单，等待现场确认');
+  assert.equal(await count(), `本路线待检查（${first.points.length}）`);
+  for (const [index, status] of ['正常', '需跟进', '无法核实'].entries()) {
+    await point(first.points[index].id).locator('select').selectOption(status);
+  }
+  assert.equal(await count(), `本路线待检查（${first.points.length - 3}）`);
+  assert.deepEqual(await pending.locator('a').allTextContents(), first.points.slice(3).map(p => p.title));
+  assert.equal(await page.locator('#followup-list li').count(), 2);
+  await point(first.points[0].id).locator('select').selectOption('待检查');
+  assert.deepEqual(await pending.locator('a').allTextContents(), [first.points[0].title, ...first.points.slice(3).map(p => p.title)]);
+  await page.locator('#search').fill('不匹配任何路线');
+  assert.equal(await pending.locator('a').count(), first.points.length - 2, 'route search hid pending checkpoints');
+  await pending.locator(`a[href="#${first.points[3].id}"]`).click();
+  await page.waitForFunction(id => location.hash === '#' + id, first.points[3].id);
+  const bounds = await point(first.points[3].id).evaluate(el => ({top: el.getBoundingClientRect().top, height: innerHeight}));
+  assert.ok(bounds.top >= 0 && bounds.top < bounds.height / 2, 'pending link missed its checkpoint');
+  await page.locator('#search').fill('');
+  await page.locator('#routes').getByRole('button', {name: second.title, exact: true}).click();
+  await page.waitForFunction(title => document.getElementById('route-title').textContent === title, second.title);
+  assert.deepEqual(await pending.locator('a').allTextContents(), second.points.map(p => p.title));
+
+  const imported = {version: 1, shift: '夜班', asset: 'motor-01', entries: Object.fromEntries(second.points.map((p, index) => [p.id, {status: index ? '正常' : '需跟进', note: ''}]))};
+  const confirming = page.waitForEvent('dialog');
+  await page.locator('#import').setInputFiles({name: 'checked-route.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported))});
+  const dialog = await confirming;
+  assert.equal(dialog.type(), 'confirm');
+  await dialog.accept();
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  assert.equal(await count(), '本路线待检查（0）');
+  assert.equal(await pending.locator('a').count(), 0);
+  assert.ok((await pending.innerText()).includes('需跟进或复核事项仍见跨路线待办'));
+  assert.equal(await page.locator('#followup-list li').count(), 1);
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const download = await downloading;
+  assert.equal(await download.failure(), null);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), imported);
+  await page.emulateMedia({media: 'print'});
+  assert.equal(await page.locator('#pending').isVisible(), false);
+  assert.equal(await point(second.points[0].id).isVisible(), true);
+  await page.emulateMedia({media: 'screen'});
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'reviewing pending checkpoints marked imported records as modified');
+  assert.deepEqual(errors, []);
+});

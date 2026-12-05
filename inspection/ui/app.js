@@ -13,6 +13,15 @@ function updateProgress() {
   const done = entries.filter(e => e && e.status !== '待检查').length;
   const follow = entries.filter(e => e?.status === '需跟进' || e?.status === '无法核实').length;
   $('progress').textContent = `已记录 ${done} / ${entries.length} 项，需跟进或复核 ${follow} 项`;
+  const list = $('pending-list'); list.replaceChildren();
+  for (const point of current.points) {
+    const entry = sheet.entries[point.id];
+    if (entry && entry.status !== statuses[0]) continue;
+    const link = el('a', point.title); link.href = '#' + point.id;
+    const item = el('li'); item.append(link); list.append(item);
+  }
+  $('pending-count').textContent = `本路线待检查（${entries.length - done}）`;
+  if (!list.children.length) list.append(el('li', '本路线没有待检查项；需跟进或复核事项仍见跨路线待办。'));
 }
 function updateHandoffOverview() {
   const list = $('followup-list');
