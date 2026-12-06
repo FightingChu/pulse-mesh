@@ -311,6 +311,47 @@ class WorkbenchTest(unittest.TestCase):
         rows = json.loads(embedded)['reports']['metric-range']['rows']
         self.assertEqual({row[0]: row[-1] for row in rows}, {key: case[1] for key, case in cases.items()})
 
+    def test_journals_reject_non_json_constants_even_in_unused_fields(self):
+        for name in ('samples', 'diagnoses', 'alerts'):
+            path = self.folder / (name + '.jsonl')
+            original = path.read_bytes()
+            record = original.splitlines()[0].decode('utf-8')
+            for constant in ('NaN', 'Infinity', '-Infinity'):
+                with self.subTest(journal=name, constant=constant):
+                    invalid = record[:-1] + ',"metadata":{"readings":[' + constant + ']}}'
+                    path.write_text('\n' + invalid + '\n', encoding='utf-8')
+                    hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+                    expected = f'{name}.jsonl:2: JSON 不允许数值常量 {constant}'
+                    with self.assertRaises(ValueError) as error:
+                        with closing(load_copy(self.folder)):
+                            pass
+                    self.assertEqual(str(error.exception), expected)
+                    output = self.folder / f'{name}-{constant}.html'
+                    completed = subprocess.run([
+                        sys.executable, '-X', 'utf8', str(ROOT/'workbench.py'),
+                        '--journals', str(self.folder), '--output', str(output),
+                    ], capture_output=True, text=True, encoding='utf-8')
+                    self.assertNotEqual(completed.returncode, 0)
+                    self.assertEqual(completed.stderr.strip(), expected)
+                    self.assertFalse(output.exists())
+                    self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in hashes.items()))
+            with self.subTest(journal=name, valid='quoted constants and null'):
+                valid = json.loads(record)
+                valid['metadata'] = {'NaN': ['NaN', 'Infinity', '-Infinity', None, 1.25]}
+                if name == 'alerts':
+                    valid['alert']['device_id'] = 'NaN'
+                    valid['alert']['message'] = 'Infinity -Infinity'
+                else:
+                    valid['device_id'] = 'NaN'
+                self.write(name, [valid])
+                before = path.read_bytes()
+                with closing(load_copy(self.folder)) as db:
+                    self.assertEqual(db.execute(f'SELECT device FROM {name}').fetchall(), [('NaN',)])
+                    if name == 'alerts':
+                        self.assertEqual(db.execute('SELECT message FROM alerts').fetchone(), ('Infinity -Infinity',))
+                self.assertEqual(path.read_bytes(), before)
+            path.write_bytes(original)
+
     def test_invalid_lines_and_output_collision(self):
         output = self.folder/'report.html'
         command = [sys.executable, str(ROOT/'workbench.py'), '--journals',str(self.folder),'--output',str(output)]

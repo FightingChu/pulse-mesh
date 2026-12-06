@@ -11,6 +11,10 @@ from pathlib import Path
 MAX_LINE = 2 * 1024 * 1024
 
 
+def reject_json_constant(value):
+    raise ValueError(f'JSON 不允许数值常量 {value}')
+
+
 class FiniteMean:
     def __init__(self):
         self.total = Fraction()
@@ -137,7 +141,7 @@ def load_copy(directory):
                             raise ValueError('记录超过 2 MiB')
                         if raw in (b'\n', b'\r\n'):
                             continue
-                        obj = json.loads(raw.decode('utf-8'))
+                        obj = json.loads(raw.decode('utf-8'), parse_constant=reject_json_constant)
                         if not isinstance(obj, dict):
                             raise ValueError('需要 JSON 对象')
                         consume(db, obj)
