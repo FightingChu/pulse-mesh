@@ -303,9 +303,18 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
     def _reject_overloaded_request(self, request):
         try:
+            deadline = time.monotonic() + self._request_timeout
+
+            def set_remaining_timeout():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('overload response deadline exceeded')
+                request.settimeout(remaining)
+
             header = bytearray()
             header_end = -1
             while len(header) < 16 * 1024 and header_end < 0:
+                set_remaining_timeout()
                 chunk = request.recv(min(1024, 16 * 1024 - len(header)))
                 if not chunk:
                     return
@@ -320,6 +329,7 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
             if content_length is None:
                 return
             if self._request_expects_continue(request_headers):
+                set_remaining_timeout()
                 self._send_busy_response(request)
                 return
 
@@ -327,11 +337,13 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
                 return
             remaining = max(0, content_length - (len(header) - body_start))
             while remaining > 0:
+                set_remaining_timeout()
                 chunk = request.recv(min(4096, remaining))
                 if not chunk:
                     return
                 remaining -= len(chunk)
 
+            set_remaining_timeout()
             self._send_busy_response(request)
         except OSError:
             pass

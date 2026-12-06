@@ -9,6 +9,7 @@ import time
 import unittest
 import urllib.request
 import urllib.error
+from contextlib import closing
 from http.client import HTTPConnection, HTTPResponse
 from http.server import HTTPServer
 from unittest.mock import patch
@@ -158,6 +159,77 @@ class HTTPTest(unittest.TestCase):
             server.server_close()
             thread.join(timeout=5)
         self.assertEqual(slow_result, [200])
+
+    def test_trickled_overload_requests_release_rejection_capacity(self):
+        for stage in ('headers', 'body'):
+            with self.subTest(stage=stage):
+                entered = threading.Event()
+                release = threading.Event()
+                rejection_started = threading.Event()
+                rejection_finished = threading.Event()
+
+                class SlowHandler(main.H):
+                    def do_GET(self):
+                        if self.path == '/slow':
+                            entered.set()
+                            release.wait(timeout=3)
+                            self._send({'status': 'ok'})
+                            return
+                        super().do_GET()
+
+                class ObservableServer(main.BoundedThreadingHTTPServer):
+                    def _reject_overloaded_request(self, request):
+                        rejection_started.set()
+                        try:
+                            super()._reject_overloaded_request(request)
+                        finally:
+                            rejection_finished.set()
+
+                server = ObservableServer(
+                    ('127.0.0.1', 0), SlowHandler, max_workers=1,
+                    max_rejection_workers=1, request_timeout=0.3,
+                )
+                thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+                thread.start()
+                occupied = HTTPConnection(*server.server_address, timeout=2)
+                try:
+                    occupied.request('GET', '/slow')
+                    self.assertTrue(entered.wait(timeout=2))
+                    with socket.create_connection(server.server_address, timeout=2) as client:
+                        header = b'POST /spectrum HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1024\r\n'
+                        client.sendall(header + (b'X-Slow: ' if stage == 'headers' else b'\r\n'))
+                        self.assertTrue(rejection_started.wait(timeout=2))
+                        stop_at = time.monotonic() + 0.9
+                        while time.monotonic() < stop_at and not rejection_finished.is_set():
+                            try:
+                                client.sendall(b'x')
+                            except OSError:
+                                break
+                            rejection_finished.wait(timeout=0.04)
+                        self.assertTrue(rejection_finished.wait(timeout=0.1),
+                                        'trickled input extended the overload deadline')
+                        with server._rejection_threads_lock:
+                            self.assertEqual(server._rejection_threads, set())
+                        with closing(HTTPConnection(*server.server_address, timeout=2)) as retry:
+                            retry.request('GET', '/health')
+                            with retry.getresponse() as response:
+                                self.assertEqual(response.status, 503)
+                                self.assertEqual(response.getheader('Retry-After'), '1')
+                                self.assertEqual(json.load(response), {'error': 'AI service busy'})
+                    release.set()
+                    with occupied.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(json.load(response), {'status': 'ok'})
+                    occupied.request('GET', '/health')
+                    with occupied.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(json.load(response), {'status': 'ok'})
+                finally:
+                    release.set()
+                    occupied.close()
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=5)
 
     def test_overloaded_expect_continue_gets_final_response(self):
         entered = threading.Event()

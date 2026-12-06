@@ -117,6 +117,7 @@ GET /api/v1/diagnoses?device=motor-01 查历史诊断。AI 地址用 PULSE_AI_UR
 - 过载拒绝线程构造或启动失败时，释放对应名额、移除线程登记并关闭连接，保留原始异常，不影响后续过载请求的处理。
 - 过载线程的登记与启动在同一把锁内完成；启动失败时在释放锁前移除登记。`server_close` 获取线程快照时不会看到尚未启动的线程，避免并发关闭触发 `cannot join thread before it is started`。
 - 过载拒绝处理结束时，即使连接关闭抛出异常，仍释放拒绝线程名额并移除登记；关闭错误继续向上传递，避免累积失效线程记录或永久耗尽过载处理名额。
+- 过载拒绝线程启动处理后，请求头、请求正文和 503 响应发送共用 `request_timeout` 总时限，默认 5 秒。每次 socket 操作使用剩余时间，持续慢传不会重置时限；到期后关闭连接并释放拒绝线程名额，后续过载请求仍可获得 503/Retry-After。正常处理线程继续使用既有 socket 单次操作超时。
 - 云端同时最多运行 4 个频谱诊断请求，超额返回 429 和 Retry-After，避免波形计算与等待 AI 无界堆积。
 - 网关将每 10 条遥测合并到 POST /api/v1/samples/batch，批量上限 100；服务先校验整批，再逐条幂等写入，响应分别报告 stored / duplicates / alerts。
 - GET /api/v1/samples 与 GET /api/v1/diagnoses 支持 limit=1..100，默认 100，拒绝超界参数。

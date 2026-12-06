@@ -16,6 +16,10 @@ class ScriptedSocket:
         self.response = bytearray()
         self.read_past_body = False
         self.closed = False
+        self.timeout = None
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
 
     def recv(self, size):
         if not self.chunks:
@@ -50,6 +54,42 @@ class OverloadStreamTest(unittest.TestCase):
         self.assertTrue(server._rejection_slots.acquire(blocking=False))
         server._rejection_slots.release()
         return client
+
+    def test_headers_body_and_busy_response_share_one_deadline(self):
+        header = b'POST /assess HTTP/1.1\r\nContent-Length: 2\r\n\r\n'
+        for read_duration, expected_timeouts, responds in (
+            (1, [5, 4, 3, 2, 1], True),
+            (2, [5, 3, 1], False),
+        ):
+            with self.subTest(read_duration=read_duration):
+                now = 100.0
+                timeouts = []
+
+                class TimedSocket(ScriptedSocket):
+                    def settimeout(self, timeout):
+                        super().settimeout(timeout)
+                        timeouts.append(timeout)
+
+                    def recv(self, size):
+                        nonlocal now
+                        now += read_duration
+                        return super().recv(size)
+
+                server = main.BoundedThreadingHTTPServer(('127.0.0.1', 0), main.H)
+                self.addCleanup(server.server_close)
+                client = TimedSocket([header[:-2], header[-2:], b'{', b'}'])
+                self.assertTrue(server._rejection_slots.acquire(blocking=False))
+                with patch.object(main.time, 'monotonic', side_effect=lambda: now):
+                    server._reject_overloaded_request(client)
+                self.assertEqual(timeouts, expected_timeouts)
+                self.assertEqual(bool(client.response), responds)
+                if responds:
+                    self.assertTrue(client.response.startswith(b'HTTP/1.1 503 '))
+                else:
+                    self.assertEqual(client.chunks, [b'}'])
+                self.assertTrue(client.closed)
+                self.assertTrue(server._rejection_slots.acquire(blocking=False))
+                server._rejection_slots.release()
 
     def test_request_packet_boundaries_do_not_change_overload_response(self):
         body = b'{"values":[1,2,3,4]}'
