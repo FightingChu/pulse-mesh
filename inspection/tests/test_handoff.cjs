@@ -469,6 +469,7 @@ test('handoff overview gathers records across routes and prints the selected sco
     assert.equal(await page.locator('#handoff-summary-count').textContent(), '已填写 4 项 · 涉及 2 条路线 · 需跟进或复核 2 项');
   }
   await summary.locator(`a[href="#${first.points[2].id}"]`).click();
+  await page.waitForFunction(id => location.hash === '#' + id && document.getElementById(id), first.points[2].id);
   assert.equal(await page.locator('#route-title').textContent(), first.title);
   assert.equal(await point(first.points[2].id).locator('textarea').inputValue(), '旧记录，待清除');
   await point(first.points[2].id).locator('select').selectOption('待检查');
@@ -798,6 +799,90 @@ test('report filtering searches loaded columns and preserves truncation warnings
     const event = new Event('beforeunload', {cancelable: true});
     window.dispatchEvent(event); return event.defaultPrevented;
   }), true, 'printing reports removed the unsaved edit guard');
+  assert.deepEqual(errors, []);
+});
+
+test('report columns sort loaded rows without changing source order or inspection records', async t => {
+  const source = readFileSync(path.resolve(process.env.PULSE_WORKBENCH_HTML), 'utf8');
+  const embedded = source.match(/<script type="application\/json" id="dataset">([\s\S]*?)<\/script>/)[1];
+  const catalog = JSON.parse(embedded);
+  catalog.routes[0].report = 'observations';
+  const rows = [
+    ['motor-10', 10, '10000-01-01T00:00:00.000000000Z'],
+    ['motor-2', -2, '-0001-12-31T23:00:00.000000000Z'],
+    ['motor-1', 0, '0000-01-01T00:00:00.000000000Z'],
+    ['motor-3', 2, '2026-12-06T00:00:00.123456900Z'],
+    ['motor-4', 2, '2026-12-06T00:00:00.123456100Z'],
+    ['motor-5', null, '9999-12-31T23:00:00.000000000Z'],
+  ];
+  catalog.reports = {
+    observations: {title: '设备读数', columns: ['设备', '读数', '时间'], rows, truncated: true},
+    other: {title: '其他报表', columns: ['设备'], rows: [['motor-9']], truncated: false},
+  };
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true, acceptDownloads: true});
+  const errors = [];
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  await page.setContent(source.replace(embedded, () => JSON.stringify(catalog).replaceAll('<', '\\u003c')));
+  const identities = () => page.locator('#table tbody tr td:first-child').allTextContents();
+  const heading = index => page.locator('#table th').nth(index);
+  const filter = page.locator('#report-search');
+  const original = rows.map(row => row[0]);
+  assert.deepEqual(await identities(), original);
+  await heading(1).getByRole('button', {name: '按读数升序排序', exact: true}).click();
+  assert.deepEqual(await identities(), ['motor-2', 'motor-1', 'motor-3', 'motor-4', 'motor-10', 'motor-5']);
+  assert.equal(await heading(1).getAttribute('aria-sort'), 'ascending');
+  assert.equal(await heading(1).locator('button').evaluate(button => button === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await identities(), ['motor-10', 'motor-3', 'motor-4', 'motor-1', 'motor-2', 'motor-5']);
+  assert.equal(await heading(1).getAttribute('aria-sort'), 'descending');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await identities(), original);
+  assert.equal(await page.locator('#table th[aria-sort]').count(), 0);
+  await heading(0).locator('button').click();
+  assert.deepEqual(await identities(), ['motor-1', 'motor-2', 'motor-3', 'motor-4', 'motor-5', 'motor-10']);
+  await heading(2).locator('button').click();
+  assert.deepEqual(await identities(), ['motor-2', 'motor-1', 'motor-4', 'motor-3', 'motor-5', 'motor-10']);
+  assert.equal(await page.locator('#table th[aria-sort]').count(), 1);
+  await heading(1).locator('button').click();
+  await filter.fill('not-in-loaded-data');
+  assert.equal(await page.locator('#report-count').textContent(), '显示 0 / 6 条');
+  await filter.fill('motor-');
+  assert.equal(await heading(1).getAttribute('aria-sort'), 'ascending');
+  assert.deepEqual(await identities(), ['motor-2', 'motor-1', 'motor-3', 'motor-4', 'motor-10', 'motor-5']);
+  assert.equal(await page.getByText('仅载入前 500 行，筛选只覆盖这些记录，可按设备重新生成报表。', {exact: true}).isVisible(), true);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'sorting marked inspection records as modified');
+  const id = await page.locator('#points .point').first().getAttribute('id');
+  await page.locator('#points textarea').first().fill('原巡检记录');
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.locator('#print-report').click();
+  await page.emulateMedia({media: 'print'});
+  assert.match(await page.locator('#print-report-filter').innerText(), /排序 · 读数升序/);
+  assert.deepEqual(await identities(), ['motor-2', 'motor-1', 'motor-3', 'motor-4', 'motor-10', 'motor-5']);
+  await page.emulateMedia({media: 'screen'});
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await page.locator('#reports').selectOption('other');
+  await page.locator('#reports').selectOption('observations');
+  assert.deepEqual(await identities(), original, 'switching reports retained another report sort');
+  assert.equal(await page.locator('#table th[aria-sort]').count(), 0);
+  assert.equal(await filter.inputValue(), 'motor-');
+  assert.deepEqual(await page.evaluate(() => data.reports.observations.rows), rows);
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const stream = await (await downloading).createReadStream(); const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), {
+    version: 1, shift: '', asset: '', entries: {[id]: {status: '待检查', note: '原巡检记录'}},
+  });
+  await page.setViewportSize({width: 390, height: 844});
+  await heading(1).locator('button').click();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.deepEqual(errors, []);
 });
 

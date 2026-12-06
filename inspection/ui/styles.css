@@ -48,6 +48,7 @@ textarea{resize:vertical}
 table{border-collapse:collapse;width:100%}
 td,th{text-align:left;padding:6px 10px;border-bottom:1px solid #d9e2dd}
 th{background:#eff5f1}
+th button{border:0;background:transparent;padding:0;color:inherit;font-weight:600;text-align:left;text-decoration:underline;text-underline-offset:3px}
 #progress,#area,#source{color:#365c4f}
 a{color:#116a51}
 @media(max-width:720px){main{grid-template-columns:minmax(0,1fr);gap:12px}
@@ -68,6 +69,7 @@ body.print-report .report{display:block;border:0;padding:4px;margin:0}
 #table{overflow:visible}
 #table table{table-layout:fixed;font-size:.8rem}
 #table td,#table th{padding:4px;overflow-wrap:anywhere;white-space:pre-wrap}
+#table th button{text-decoration:none}
 #table tr{break-inside:avoid}
 .handoff-summary>summary{list-style:none}
 .handoff-summary>p:not(#handoff-summary-count){display:none}
@@ -84,4 +86,5 @@ textarea,select,input{border:0}
 .point label:has(textarea){display:none}
 }
 @media screen{.print-note{display:none}
+th button{white-space:nowrap}
 }

@@ -7,6 +7,8 @@ let sheet = {version: 1, shift: '', asset: '', entries: {}};
 let current;
 let dirty = false;
 let importVersion = 0;
+let reportSort;
+const reportTextOrder = new Intl.Collator('zh-CN', {numeric:true});
 function el(tag, text) { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; return node; }
 function routeCounts(route) {
   const entries = route.points.map(p => sheet.entries[p.id]);
@@ -134,19 +136,38 @@ function navigate(refresh = false) {
   if (target) { $(target)?.focus({preventScroll:true}); $(target)?.scrollIntoView(); }
 }
 function showReport() {
-  const table = $('table'); table.replaceChildren(); const report = data.reports[$('reports').value];
+  const table = $('table'); table.replaceChildren(); const key = $('reports').value; const report = data.reports[key];
+  if (reportSort?.report !== key) reportSort = undefined;
   $('report-search').disabled = !report; $('report-count').textContent = '';
   $('print-report').disabled = !report; $('print-report-title').textContent = report?.title || '';
-  $('print-report-filter').textContent = `筛选关键词 · ${$('report-search').value.trim() || '未筛选'}`;
+  $('print-report-filter').textContent = `筛选关键词 · ${$('report-search').value.trim() || '未筛选'}` + (reportSort ? ` · 排序 · ${report.columns[reportSort.column]}${reportSort.direction === 'ascending' ? '升序' : '降序'}` : '');
   $('source').textContent = report ? `日志范围 · ${data.device} · 时间为 UTC` : '生成时提供 --journals 即可查看日志报表。';
   if (!report) return;
   const query = $('report-search').value.trim().toLocaleLowerCase();
   const rows = report.rows.filter(record => record.some(value => String(value ?? '—').toLocaleLowerCase().includes(query)));
+  if (reportSort) rows.sort((left, right) => {
+    const a = left[reportSort.column], b = right[reportSort.column];
+    if (a === null || b === null) return Number(a === null) - Number(b === null);
+    const order = typeof a === 'number' && typeof b === 'number' ? a - b : reportTextOrder.compare(String(a), String(b));
+    return reportSort.direction === 'ascending' ? order : -order;
+  });
   $('report-count').textContent = `显示 ${rows.length} / ${report.rows.length} 条`;
   if (report.truncated) table.append(el('p','仅载入前 500 行，筛选只覆盖这些记录，可按设备重新生成报表。'));
   if (!rows.length) { table.append(el('p',report.rows.length ? '当前报表已载入的记录中没有匹配项' : '所选范围内没有记录')); return; }
   const grid = el('table'); const head = grid.createTHead().insertRow();
-  for (const col of report.columns) head.append(el('th',col));
+  report.columns.forEach((col, index) => {
+    const heading = el('th'); heading.scope = 'col';
+    const direction = reportSort?.column === index ? reportSort.direction : undefined;
+    if (direction) heading.setAttribute('aria-sort', direction);
+    const button = el('button', col + (direction === 'ascending' ? ' ↑' : direction === 'descending' ? ' ↓' : ''));
+    const action = direction === 'descending' ? '恢复报表原始顺序' : `按${col}${direction === 'ascending' ? '降序' : '升序'}排序`;
+    button.setAttribute('aria-label', action); button.title = action;
+    button.onclick = () => {
+      reportSort = direction === 'descending' ? undefined : {report:key, column:index, direction:direction === 'ascending' ? 'descending' : 'ascending'};
+      showReport(); $('table').querySelectorAll('th button')[index]?.focus({preventScroll:true});
+    };
+    heading.append(button); head.append(heading);
+  });
   const body = grid.createTBody(); for (const record of rows) {const row = body.insertRow(); for (const v of record) row.insertCell().textContent = v ?? '—';}
   table.append(grid);
 }
