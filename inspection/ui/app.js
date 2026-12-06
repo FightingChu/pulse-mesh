@@ -179,7 +179,7 @@ function updateSheetFields() {
   for (const key of ['shift','asset']) { $(key).value = sheet[key]; $('print-'+key).textContent = sheet[key]; }
 }
 for (const key of ['shift','asset']) $(key).oninput = () => { sheet[key] = $(key).value; updateSheetFields(); dirty = true; };
-$('review-handoff').onclick = () => { $('handoff-summary').open = true; $('handoff-summary').scrollIntoView(); };
+$('review-handoff').onclick = () => { $('handoff-summary').open = true; $('handoff-summary').querySelector('summary').focus({preventScroll:true}); $('handoff-summary').scrollIntoView(); };
 function printView(view) {
   document.body.classList.remove('print-handoff', 'print-report');
   if (view) document.body.classList.add(view);

@@ -966,6 +966,15 @@ test('keyboard navigation focuses the named route or checkpoint before editing',
   page.setDefaultTimeout(6000);
   await page.goto(pathToFileURL(html).href);
   assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
+  const overviewTitle = page.locator('#handoff-summary > summary');
+  await page.locator('#review-handoff').press('Enter');
+  assert.equal(await overviewTitle.evaluate(node => node === document.activeElement), true, 'opening the overview left focus in the header');
+  assert.equal(await page.locator('#handoff-summary').getAttribute('open'), '');
+  await overviewTitle.press('Enter');
+  assert.equal(await page.locator('#handoff-summary').getAttribute('open'), null);
+  await page.locator('#review-handoff').press('Space');
+  assert.equal(await overviewTitle.evaluate(node => node === document.activeElement), true);
+  assert.equal(await page.locator('#handoff-summary').getAttribute('open'), '');
   const [first, second] = JSON.parse(await page.locator('#dataset').textContent()).routes;
   const target = second.points[2];
   await page.locator('#import').setInputFiles({
@@ -998,10 +1007,27 @@ test('keyboard navigation focuses the named route or checkpoint before editing',
   assert.equal(await focused(checkpoint.locator('textarea')), true);
   assert.equal(await checkpoint.locator('textarea').inputValue(), '等待复测');
 
-  await page.locator('#review-handoff').click();
+  await page.locator('#review-handoff').press('Enter');
+  assert.equal(await focused(overviewTitle), true);
+  assert.equal(await overviewTitle.evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(page.locator('#print-handoff')), true);
+  await page.keyboard.press('Tab');
   const historyLength = await page.evaluate(() => history.length);
   const summaryLink = page.locator(`#handoff-summary a[href="#${target.id}"]`);
-  await summaryLink.focus();
+  assert.equal(await focused(summaryLink), true);
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.locator('#print-handoff').click();
+  await overviewTitle.focus();
+  await page.emulateMedia({media: 'print'});
+  assert.equal(await overviewTitle.isVisible(), true);
+  assert.equal(await overviewTitle.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+  await page.emulateMedia({media: 'screen'});
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(page.locator('#print-handoff')), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(summaryLink), true);
   await summaryLink.press('Enter');
   assert.equal(await focused(checkpoint), true, 'repeating a checkpoint link did not restore focus');
   assert.equal(await page.evaluate(() => history.length), historyLength);

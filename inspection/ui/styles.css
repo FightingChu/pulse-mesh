@@ -57,7 +57,7 @@ nav{max-height:22vh}
 header{align-items:start;flex-direction:column}
 }
 @media print{body{background:white}
-.point:focus-visible,#route-workbench:focus-visible{outline:none}
+.point:focus-visible,#route-workbench:focus-visible,.handoff-summary>summary:focus-visible{outline:none}
 header{background:white;color:black}
 main{display:block}
 .actions,aside,.report,#notice,.handoff-summary,#pending{display:none}
