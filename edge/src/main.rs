@@ -141,11 +141,23 @@ fn read_input(input: &mut impl BufRead) -> io::Result<Option<(String, String)>> 
 fn forward_input(config: &EdgeConfig, mut input: impl BufRead) -> io::Result<()> {
     let mut forwarded = 0;
     let mut cached = 0;
-    while let Some((route, body)) = read_input(&mut input)? {
+    loop {
+        let input_error = |error: io::Error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "input record {} (forwarded={forwarded}, cached={cached}): {error}",
+                    forwarded + cached + 1
+                ),
+            )
+        };
+        let Some((route, body)) = read_input(&mut input).map_err(&input_error)? else {
+            break;
+        };
         if cached == 0 && forward_to(&config.cloud_addr, &route, &body) {
             forwarded += 1;
         } else {
-            append_cache_to(Path::new(&config.cache_path), &route, &body)?;
+            append_cache_to(Path::new(&config.cache_path), &route, &body).map_err(input_error)?;
             cached += 1;
         }
     }

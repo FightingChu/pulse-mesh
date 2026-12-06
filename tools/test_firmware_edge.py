@@ -147,6 +147,43 @@ class FirmwareEdgePipeTest(unittest.TestCase):
             self.assertEqual(completed.returncode, 2)
             self.assertEqual(requests, [])
 
+    def test_input_failure_reports_record_and_preserves_processed_prefix(self):
+        first = b'/api/v1/samples\t{"event_id":"first"}\r\n'
+        second = b'/api/v1/diagnose\t{"event_id":"second"}\n'
+        suffix = b'/api/v1/samples\t{"event_id":"must-not-run"}\n'
+        expected_cache = first.replace(b"\r\n", b"\n") + second
+        prefix_requests = [("/api/v1/samples", b'{"event_id":"first"}'),
+                           ("/api/v1/diagnose", b'{"event_id":"second"}')]
+        for status in (201, 503):
+            for name, invalid in [("route", b'/admin\t{"private_note":"not-for-diagnostics"}\n' + suffix),
+                                  ("truncated", b'/api/v1/samples\t{"private_note":"not-for-diagnostics"}')]:
+                with self.subTest(status=status, invalid=name):
+                    cache = self.folder / f"{status}-{name}.jsonl"
+                    self.environment["PULSE_CACHE_PATH"] = str(cache)
+                    with receiver(status) as (address, requests):
+                        self.environment["PULSE_CLOUD_ADDR"] = address
+                        completed = self.run_edge(first + second + invalid, "--stdin")
+                    self.assertEqual(completed.returncode, 1)
+                    forwarded, cached = (2, 0) if status == 201 else (0, 2)
+                    self.assertIn(
+                        f"gateway input failed: input record 3 (forwarded={forwarded}, cached={cached}): ".encode(),
+                        completed.stderr,
+                    )
+                    self.assertIn(b"invalid or oversized input record", completed.stderr)
+                    self.assertNotIn(b"not-for-diagnostics", completed.stderr)
+                    self.assertEqual(completed.stdout, b"")
+                    self.assertEqual(requests, prefix_requests if status == 201 else prefix_requests[:1])
+                    if status == 201:
+                        self.assertFalse(cache.exists())
+                    else:
+                        self.assertEqual(cache.read_bytes(), expected_cache)
+                        with receiver(201) as (address, replayed):
+                            self.environment["PULSE_CLOUD_ADDR"] = address
+                            recovered = self.run_edge(b"", "--stdin")
+                        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+                        self.assertEqual(replayed, prefix_requests)
+                        self.assertFalse(cache.exists())
+
     def test_empty_locations_fail_before_replay_or_input(self):
         pending = b'/api/v1/samples\t{"event_id":"pending"}\n'
         self.cache.write_bytes(pending)
@@ -301,6 +338,7 @@ class FirmwareEdgePipeTest(unittest.TestCase):
             completed = self.run_edge(b"/api/v1/samples\t{}\n", "--stdin")
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn(b"gateway input failed:", completed.stderr)
+        self.assertIn(b"input record 1 (forwarded=0, cached=0):", completed.stderr)
         self.assertNotIn(b"input requests:", completed.stdout)
         self.assertEqual(requests, [("/api/v1/samples", b"{}")])
         self.assertTrue(self.cache.is_dir())
