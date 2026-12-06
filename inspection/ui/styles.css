@@ -50,6 +50,7 @@ td,th{text-align:left;padding:6px 10px;border-bottom:1px solid #d9e2dd}
 th{background:#eff5f1}
 th button{border:0;background:transparent;padding:0;color:inherit;font-weight:600;text-align:left;text-decoration:underline;text-underline-offset:3px}
 #progress,#area,#source{color:#365c4f}
+#source{overflow-wrap:anywhere}
 a{color:#116a51}
 @media(max-width:720px){main{grid-template-columns:minmax(0,1fr);gap:12px}
 aside{position:static}

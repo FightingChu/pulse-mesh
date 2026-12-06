@@ -672,10 +672,10 @@ test('report filtering searches loaded columns and preserves truncation warnings
   const context = await browser.newContext({offline: true});
   const errors = [];
   context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
-  const open = async reports => {
+  const open = async (reports, device = catalog.device) => {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
-    const data = JSON.stringify({...catalog, reports}).replaceAll('<', '\\u003c');
+    const data = JSON.stringify({...catalog, reports, device}).replaceAll('<', '\\u003c');
     await page.setContent(source.replace(embedded, () => data));
     return page;
   };
@@ -684,6 +684,25 @@ test('report filtering searches loaded columns and preserves truncation warnings
   assert.equal(await empty.locator('#reports').isDisabled(), true);
   assert.equal(await empty.locator('#print-report').isDisabled(), true);
   assert.equal(await empty.locator('#report-count').textContent(), '');
+  const longDevice = 'MOTOR-' + '1234567890'.repeat(5) + '12345678';
+  assert.equal(Buffer.byteLength(longDevice, 'utf8'), 64);
+  const scoped = await open({observations: {
+    title: '设备观察', columns: ['设备', '事件'], rows: [[longDevice, 'event-1']], truncated: false,
+  }}, longDevice);
+  await scoped.setViewportSize({width: 390, height: 844});
+  const scopeLabel = `日志范围 · ${longDevice} · 时间为 UTC`;
+  assert.equal(await scoped.locator('#source').textContent(), scopeLabel);
+  assert.equal(await scoped.locator('#source').evaluate(node => node.scrollWidth <= node.clientWidth), true, 'device scope escaped its text area');
+  assert.equal(await scoped.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'device scope widened the phone layout');
+  assert.deepEqual(await scoped.locator('#table tbody td').allTextContents(), [longDevice, 'event-1']);
+  assert.equal(await scoped.locator('#table').evaluate(node => node.scrollWidth > node.clientWidth && getComputedStyle(node).overflowX === 'auto'), true);
+  await scoped.evaluate(() => { window.print = () => {}; });
+  await scoped.locator('#print-report').click();
+  await scoped.setViewportSize({width: 794, height: 1123});
+  await scoped.emulateMedia({media: 'print'});
+  assert.equal(await scoped.locator('#source').innerText(), scopeLabel);
+  assert.equal(await scoped.locator('#source').evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  assert.equal(await scoped.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   const columns = ['设备', '指标', '读数', '备注', '采样时间'];
   const timestamp = '2026-12-05T04:00:00.000000000Z';
   const page = await open({
