@@ -104,24 +104,26 @@ func (e *Engine) load(file *os.File) error {
 	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024+1) // Include the record's newline.
+	line := 0
 	for scanner.Scan() {
+		line++
 		if len(scanner.Bytes()) == 0 {
 			continue
 		}
 		if !utf8.Valid(scanner.Bytes()) {
-			return fmt.Errorf("decode alert store: record must be valid UTF-8")
+			return fmt.Errorf("decode alert store line %d: record must be valid UTF-8", line)
 		}
 		if !jsoncheck.ValidSurrogatePairs(scanner.Bytes()) {
-			return fmt.Errorf("decode alert store: record contains an invalid Unicode escape or unpaired surrogate")
+			return fmt.Errorf("decode alert store line %d: record contains an invalid Unicode escape or unpaired surrogate", line)
 		}
 		var record journalRecord
 		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			return fmt.Errorf("decode alert store: %w", err)
+			return fmt.Errorf("decode alert store line %d: %w", line, err)
 		}
 		switch record.Type {
 		case "create":
 			if record.Alert == nil {
-				return fmt.Errorf("alert create record has no alert")
+				return fmt.Errorf("decode alert store line %d: alert create record has no alert", line)
 			}
 			if record.SeenKey != "" && record.SeenAt != nil {
 				key := windowKey{record.Alert.DeviceID, record.Alert.Metric, record.Alert.Level}
@@ -135,15 +137,15 @@ func (e *Engine) load(file *os.File) error {
 			e.ackMemory(record.ID, record.AckedAt())
 		case "dedup":
 			if record.EventKey == "" {
-				return fmt.Errorf("dedup record has no event key")
+				return fmt.Errorf("decode alert store line %d: dedup record has no event key", line)
 			}
 			e.eventSeen[decodeEventKey(record.EventKey)] = struct{}{}
 		default:
-			return fmt.Errorf("unknown alert journal record %q", record.Type)
+			return fmt.Errorf("decode alert store line %d: unknown alert journal record %q", line, record.Type)
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read alert store: %w", err)
+		return fmt.Errorf("read alert store line %d: %w", line+1, err)
 	}
 	_, err := file.Seek(0, io.SeekEnd)
 	return err

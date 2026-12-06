@@ -64,27 +64,29 @@ func (s *Store) load(file *os.File) error {
 	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024+1) // Include the record's newline.
+	line := 0
 	for scanner.Scan() {
+		line++
 		if len(scanner.Bytes()) == 0 {
 			continue
 		}
 		if !utf8.Valid(scanner.Bytes()) {
-			return fmt.Errorf("decode diagnosis store: record must be valid UTF-8")
+			return fmt.Errorf("decode diagnosis store line %d: record must be valid UTF-8", line)
 		}
 		if !jsoncheck.ValidSurrogatePairs(scanner.Bytes()) {
-			return fmt.Errorf("decode diagnosis store: record contains an invalid Unicode escape or unpaired surrogate")
+			return fmt.Errorf("decode diagnosis store line %d: record contains an invalid Unicode escape or unpaired surrogate", line)
 		}
 		var result *Result
 		if err := json.Unmarshal(scanner.Bytes(), &result); err != nil {
-			return fmt.Errorf("decode diagnosis store: %w", err)
+			return fmt.Errorf("decode diagnosis store line %d: %w", line, err)
 		}
 		if result == nil {
-			return fmt.Errorf("decode diagnosis store: record must not be null")
+			return fmt.Errorf("decode diagnosis store line %d: record must not be null", line)
 		}
 		s.addMemory(*result)
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read diagnosis store: %w", err)
+		return fmt.Errorf("read diagnosis store line %d: %w", line+1, err)
 	}
 	_, err := file.Seek(0, io.SeekEnd)
 	return err

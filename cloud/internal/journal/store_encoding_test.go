@@ -2,6 +2,8 @@ package journal_test
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +16,82 @@ import (
 	"pulse-mesh/cloud/internal/diagnose"
 	"pulse-mesh/cloud/internal/ingest"
 )
+
+func TestStoresLocateInvalidRecordsByPhysicalLine(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		kind   string
+		record string
+		open   func(string) error
+	}{
+		{"samples", "sample", `{"device_id":"motor-01","metric":"v","value":1}`, func(path string) error {
+			store, err := ingest.OpenStore(path)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+		{"diagnoses", "diagnosis", `{"device_id":"motor-01","fault":"normal"}`, func(path string) error {
+			store, err := diagnose.OpenStore(path, 10)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+		{"alerts", "alert", `{"type":"create","alert":{"id":"alert-1","device_id":"motor-01"}}`, func(path string) error {
+			store, err := alerts.OpenStore(path, time.Minute)
+			if err == nil {
+				defer store.Close()
+			}
+			return err
+		}},
+	} {
+		cases := []struct{ name, record, reason string }{
+			{"invalid-json", `{"invalid":}`, "invalid character"},
+			{"invalid-utf8", "{\"unused\":\"\xff\"}", "UTF-8"},
+			{"unpaired-escape", `{"unused":"\ud800"}`, "surrogate"},
+			{"null", "null", "null"},
+			{"oversized", `{"padding":"` + strings.Repeat("x", 2*1024*1024) + `"}`, "token too long"},
+		}
+		if scenario.name == "alerts" {
+			cases[3].reason = "unknown alert journal record"
+			cases = append(cases, struct{ name, record, reason string }{"missing-alert", `{"type":"create"}`, "has no alert"},
+				struct{ name, record, reason string }{"missing-event-key", `{"type":"dedup"}`, "has no event key"},
+				struct{ name, record, reason string }{"unknown-type", `{"type":"unknown"}`, "unknown alert journal record"})
+		}
+		for _, invalid := range cases {
+			for _, ending := range []string{"\n", "\r\n"} {
+				t.Run(fmt.Sprintf("%s/%s/ending=%q", scenario.name, invalid.name, ending), func(t *testing.T) {
+					for _, prefix := range []string{"", "\n" + scenario.record + "\r\n\r\n"} {
+						line := strings.Count(prefix, "\n") + 1
+						path := filepath.Join(t.TempDir(), scenario.name+".jsonl")
+						original := []byte(prefix + invalid.record + ending)
+						if err := os.WriteFile(path, original, 0600); err != nil {
+							t.Fatal(err)
+						}
+						for attempt := 0; attempt < 2; attempt++ {
+							err := scenario.open(path)
+							location := fmt.Sprintf("%s store line %d:", scenario.kind, line)
+							if err == nil || !strings.Contains(err.Error(), location) || !strings.Contains(err.Error(), invalid.reason) {
+								t.Errorf("attempt %d: error=%v, want %q and %q", attempt, err, location, invalid.reason)
+							}
+							if invalid.name == "invalid-json" {
+								var syntaxError *json.SyntaxError
+								if !errors.As(err, &syntaxError) {
+									t.Errorf("syntax error lost its cause: %v", err)
+								}
+							}
+							content, readErr := os.ReadFile(path)
+							if readErr != nil || !bytes.Equal(content, original) {
+								t.Fatalf("rejected journal changed: error=%v", readErr)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
 
 func TestStoresRejectInvalidUTF8WithoutChangingRecords(t *testing.T) {
 	for _, scenario := range []struct {
