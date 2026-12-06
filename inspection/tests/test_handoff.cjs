@@ -530,6 +530,89 @@ test('handoff overview gathers records across routes and prints the selected sco
   assert.deepEqual(errors, []);
 });
 
+test('handoff follow-up filtering prints the selected records and exports the whole sheet', async t => {
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true, acceptDownloads: true});
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(pathToFileURL(path.resolve(process.env.PULSE_WORKBENCH_HTML)).href);
+  const [first, second] = JSON.parse(await page.locator('#dataset').textContent()).routes;
+  const sheet = {version: 1, shift: '接班 · 张工', asset: 'motor-01 / pump-02', entries: {
+    [first.points[0].id]: {status: '正常', note: '正常项保留'},
+    [first.points[1].id]: {status: '待检查', note: '仅备注保留'},
+    [first.points[2].id]: {status: '需跟进', note: 'PM-004 轴承异响'},
+    [second.points[0].id]: {status: '无法核实', note: '停机后复测\n<script>仅为文本</script>'},
+  }};
+  const upload = () => page.locator('#import').setInputFiles({name: 'handoff.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(sheet))});
+  await upload();
+  await page.getByText('已载入交班单', {exact: true}).waitFor();
+  await page.locator('#review-handoff').click();
+  const filter = page.getByRole('checkbox', {name: '只看需跟进或复核', exact: true});
+  const summary = page.locator('#handoff-summary-list');
+  const count = page.locator('#handoff-summary-count');
+  const guarded = () => page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  });
+  assert.equal(await filter.isChecked(), false);
+  assert.equal(await summary.locator('.summary-entry').count(), 4);
+  await filter.focus();
+  await page.keyboard.press('Space');
+  assert.equal(await filter.isChecked(), true);
+  assert.deepEqual(await summary.locator('.summary-status').allTextContents(), ['需跟进', '无法核实']);
+  assert.deepEqual(await summary.locator('.summary-note').allTextContents(), [sheet.entries[first.points[2].id].note, sheet.entries[second.points[0].id].note]);
+  assert.equal(await count.textContent(), '仅显示需跟进或复核 2 项 · 涉及 2 条路线');
+  assert.equal(await page.locator('#followup-list li').count(), 2);
+  assert.equal(await summary.locator('script').count(), 0);
+  assert.equal(await guarded(), false, 'changing the summary filter marked records as modified');
+  await page.locator('#search').fill('没有匹配的设备');
+  assert.equal(await summary.locator('.summary-entry').count(), 2);
+  const stableSummary = await summary.locator('.summary-entry').first().elementHandle();
+  sheet.entries[first.points[0].id].note = '正常项修改仍保留';
+  await page.locator(`#points [id="${first.points[0].id}"] textarea`).fill(sheet.entries[first.points[0].id].note);
+  assert.equal(await stableSummary.evaluate(node => node.isConnected), true, 'editing a hidden normal note rebuilt the filtered overview');
+  const status = page.locator(`#points [id="${first.points[2].id}"] select`);
+  await status.selectOption('正常');
+  assert.deepEqual(await summary.locator('.summary-status').allTextContents(), ['无法核实']);
+  assert.equal(await count.textContent(), '仅显示需跟进或复核 1 项 · 涉及 1 条路线');
+  await status.selectOption('需跟进');
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.locator('#print-handoff').click();
+  await page.emulateMedia({media: 'print'});
+  assert.equal(await filter.isVisible(), false);
+  assert.equal(await count.innerText(), '仅显示需跟进或复核 2 项 · 涉及 2 条路线');
+  assert.deepEqual(await summary.locator('.summary-status').allTextContents(), ['需跟进', '无法核实']);
+  assert.equal(await summary.getByText('正常项修改仍保留', {exact: true}).count(), 0);
+  await page.emulateMedia({media: 'screen'});
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const chunks = [];
+  for await (const chunk of await (await downloading).createReadStream()) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), sheet);
+  assert.equal(await guarded(), true, 'filtering or printing removed edit protection');
+  sheet.entries[first.points[2].id].status = '正常';
+  sheet.entries[second.points[0].id].status = '正常';
+  page.once('dialog', dialog => dialog.accept());
+  await upload();
+  await page.waitForFunction(() => document.getElementById('import').value === '');
+  assert.equal(await filter.isChecked(), true, 'import discarded the current summary filter');
+  assert.equal(await summary.locator('.summary-entry').count(), 0);
+  assert.match(await summary.innerText(), /没有需跟进或复核.*取消筛选/);
+  assert.equal(await page.locator('#print-handoff').isDisabled(), true);
+  assert.equal(await page.locator('#followup-list li').count(), 0);
+  await filter.uncheck();
+  assert.equal(await summary.locator('.summary-entry').count(), 4);
+  assert.equal(await page.locator('#print-handoff').isEnabled(), true);
+  assert.equal(await guarded(), false);
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(errors, []);
+});
+
 test('record searches follow edited and imported notes across routes', async t => {
   const html = path.resolve(process.env.PULSE_WORKBENCH_HTML);
   const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
@@ -1032,6 +1115,8 @@ test('keyboard navigation focuses the named route or checkpoint before editing',
   await page.keyboard.press('Tab');
   assert.equal(await focused(page.locator('#print-handoff')), true);
   await page.keyboard.press('Tab');
+  assert.equal(await focused(page.locator('#handoff-followup-only')), true);
+  await page.keyboard.press('Tab');
   const historyLength = await page.evaluate(() => history.length);
   const summaryLink = page.locator(`#handoff-summary a[href="#${target.id}"]`);
   assert.equal(await focused(summaryLink), true);
@@ -1045,6 +1130,8 @@ test('keyboard navigation focuses the named route or checkpoint before editing',
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await page.keyboard.press('Tab');
   assert.equal(await focused(page.locator('#print-handoff')), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(page.locator('#handoff-followup-only')), true);
   await page.keyboard.press('Tab');
   assert.equal(await focused(summaryLink), true);
   await summaryLink.press('Enter');

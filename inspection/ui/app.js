@@ -36,6 +36,7 @@ function updateProgress() {
   if (!list.children.length) list.append(el('li', '本路线没有待检查项；需跟进或复核事项仍见跨路线待办。'));
 }
 function updateHandoffOverview() {
+  const onlyFollowup = $('handoff-followup-only').checked;
   const list = $('followup-list');
   list.replaceChildren();
   const summary = $('handoff-summary-list');
@@ -48,13 +49,15 @@ function updateHandoffOverview() {
       const entry = sheet.entries[point.id];
       if (!entry || (entry.status === statuses[0] && !entry.note)) continue;
       const status = entry.status;
+      const followup = status === '需跟进' || status === '无法核实';
+      if (onlyFollowup && !followup) continue;
       const row = el('li'); row.className = 'summary-entry';
       const title = el('a', point.title); title.href = '#' + point.id;
       const result = el('span', status); result.className = 'summary-status'; result.dataset.status = status;
       const note = el('p', entry.note || '未填写备注'); note.className = 'summary-note';
       note.id = 'summary-note-' + point.id;
       row.append(title, result, note); entries.append(row); recorded++;
-      if (status !== '需跟进' && status !== '无法核实') continue;
+      if (!followup) continue;
       const link = el('a', `${route.title} / ${point.title} · ${status}`);
       link.href = '#' + point.id;
       const item = el('li');
@@ -66,8 +69,8 @@ function updateHandoffOverview() {
       group.append(el('h3', route.title), entries); summary.append(group); routeCount++;
     }
   }
-  if (!recorded) summary.append(el('p', '暂无已填写记录，请先选择路线填写检查结果或载入交班单。'));
-  $('handoff-summary-count').textContent = `已填写 ${recorded} 项 · 涉及 ${routeCount} 条路线 · 需跟进或复核 ${list.children.length} 项`;
+  if (!recorded) summary.append(el('p', onlyFollowup ? '没有需跟进或复核的记录，可取消筛选查看全部已填写记录。' : '暂无已填写记录，请先选择路线填写检查结果或载入交班单。'));
+  $('handoff-summary-count').textContent = onlyFollowup ? `仅显示需跟进或复核 ${recorded} 项 · 涉及 ${routeCount} 条路线` : `已填写 ${recorded} 项 · 涉及 ${routeCount} 条路线 · 需跟进或复核 ${list.children.length} 项`;
   $('print-handoff').disabled = recorded === 0;
   $('followup-count').textContent = `跨路线待办（${list.children.length}）`;
 }
@@ -97,7 +100,7 @@ function selectRoute(route) {
       if (statusChanged) updateProgress();
       const summaryNote = $('summary-note-' + card.id);
       if (summaryNote && sheet.entries[card.id] && previous?.status === status.value) summaryNote.textContent = note.value || '未填写备注';
-      else updateHandoffOverview();
+      else if (!$('handoff-followup-only').checked || statusChanged || status.value === '需跟进' || status.value === '无法核实') updateHandoffOverview();
       if ($('search').value.trim() || (onlyRecorded && wasStarted !== routeCounts(current).started)) listRoutes();
       else if (statusChanged || Boolean(previous?.note) !== Boolean(note.value)) updateRouteProgress(current);
     }
@@ -175,6 +178,7 @@ for (const [key,report] of Object.entries(data.reports)) $('reports').append(new
 $('reports').disabled = !$('reports').options.length;
 $('reports').onchange = showReport; $('report-search').oninput = showReport; $('search').oninput = listRoutes;
 $('recorded-only').onchange = listRoutes;
+$('handoff-followup-only').onchange = updateHandoffOverview;
 function updateSheetFields() {
   for (const key of ['shift','asset']) { $(key).value = sheet[key]; $('print-'+key).textContent = sheet[key]; }
 }

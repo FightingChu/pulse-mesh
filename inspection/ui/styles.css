@@ -16,6 +16,7 @@ aside,.sheet,article,.report,.handoff-summary{background:white;border:1px solid 
 aside{align-self:start;position:sticky;top:8px}
 .route-filter{display:flex;align-items:center;gap:8px;margin-top:8px}
 .route-filter input{width:auto;margin:0;padding:0}
+.actions .route-filter{margin-top:0}
 nav{max-height:68vh;overflow:auto;margin-top:12px}
 nav button{display:block;width:100%;text-align:left;margin-bottom:4px;border-color:transparent}
 nav button[aria-current=true]{background:#dcefe6;font-weight:700}
