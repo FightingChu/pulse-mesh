@@ -1,4 +1,4 @@
-import json, math, os, sys, time
+import io, json, math, os, sys, time
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -130,8 +130,51 @@ def _validate_json_nesting(text):
         elif character in ']}':
             depth -= 1
 
+class _DeadlineReader(io.RawIOBase):
+    def __init__(self, stream, connection):
+        super().__init__()
+        self.stream = stream
+        self.connection = connection
+        self.deadline = None
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        timeout = self.connection.gettimeout()
+        try:
+            if self.deadline is not None:
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('request read deadline exceeded')
+                self.connection.settimeout(remaining)
+            count = self.stream.readinto(buffer)
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                raise TimeoutError('request read deadline exceeded')
+            return count
+        finally:
+            self.connection.settimeout(timeout)
+
+    def close(self):
+        try:
+            self.stream.close()
+        finally:
+            super().close()
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
+    rbufsize = 0
+
+    def setup(self):
+        super().setup()
+        self._read_timeout = self.connection.gettimeout()
+        self.rfile = io.BufferedReader(_DeadlineReader(self.rfile, self.connection))
+
+    def handle_one_request(self):
+        if self._read_timeout is not None:
+            self.rfile.raw.deadline = time.monotonic() + self._read_timeout
+        super().handle_one_request()
 
     def _post_content_length(self):
         if self.headers.get_all('Transfer-Encoding'):

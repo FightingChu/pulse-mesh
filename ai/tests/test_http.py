@@ -10,7 +10,7 @@ import unittest
 import urllib.request
 import urllib.error
 from contextlib import closing
-from http.client import HTTPConnection, HTTPResponse
+from http.client import HTTPConnection, HTTPResponse, parse_headers
 from http.server import HTTPServer
 from unittest.mock import patch
 
@@ -95,6 +95,90 @@ class HTTPTest(unittest.TestCase):
                 'http://127.0.0.1:%d/health' % address[1], timeout=2
             ) as response:
                 self.assertEqual(response.status, 200)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_trickled_requests_release_processing_capacity_before_analysis(self):
+        for stage in ('request-line', 'headers', 'body'):
+            with self.subTest(stage=stage):
+                started = threading.Event()
+                finished = threading.Event()
+
+                class ObservableServer(main.BoundedThreadingHTTPServer):
+                    def process_request_thread(self, request, address):
+                        started.set()
+                        try:
+                            super().process_request_thread(request, address)
+                        finally:
+                            finished.set()
+
+                server = ObservableServer(('127.0.0.1', 0), main.H, max_workers=1, request_timeout=0.3)
+                thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+                thread.start()
+                try:
+                    with patch.object(main, 'assess', wraps=main.assess) as analyze:
+                        with socket.create_connection(server.server_address, timeout=2) as client:
+                            if stage == 'request-line':
+                                client.sendall(b'POST /assess?slow=')
+                            else:
+                                header = b'POST /assess HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1024\r\n'
+                                client.sendall(header + (b'X-Slow: ' if stage == 'headers' else b'\r\n{}'))
+                            self.assertTrue(started.wait(timeout=2))
+                            stop_at = time.monotonic() + 0.9
+                            while time.monotonic() < stop_at and not finished.is_set():
+                                try:
+                                    client.sendall(b' ')
+                                except OSError:
+                                    break
+                                finished.wait(timeout=0.04)
+                            self.assertTrue(finished.wait(timeout=0.1),
+                                            'trickled input extended the request deadline')
+                            try:
+                                self.assertEqual(client.recv(1024), b'')
+                            except ConnectionResetError:
+                                pass
+                            analyze.assert_not_called()
+                        with closing(HTTPConnection(*server.server_address, timeout=2)) as retry:
+                            retry.request('GET', '/health', headers={'Connection': 'close'})
+                            with retry.getresponse() as response:
+                                self.assertEqual(response.status, 200)
+                                self.assertEqual(json.load(response), {'status': 'ok'})
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=5)
+
+    def test_request_deadlines_preserve_keep_alive_and_buffered_pipeline(self):
+        server = main.BoundedThreadingHTTPServer(('127.0.0.1', 0), main.H, max_workers=1, request_timeout=0.6)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+        thread.start()
+        try:
+            with socket.create_connection(server.server_address, timeout=2) as client, client.makefile('rb') as reader:
+                def read_response():
+                    self.assertEqual(reader.readline(), b'HTTP/1.1 200 OK\r\n')
+                    headers = parse_headers(reader)
+                    return json.loads(reader.read(int(headers['Content-Length'])))
+
+                for index in range(4):
+                    body = json.dumps({'device_id': 'motor-%d' % index, 'values': [1, 1, 1, 1]}).encode()
+                    client.sendall(b'POST /assess HTTP/1.1\r\nHost: localhost\r\n'
+                                   + ('Content-Length: %d\r\nExpect: 100-continue\r\n\r\n' % len(body)).encode())
+                    self.assertEqual(reader.readline(), b'HTTP/1.1 100 Continue\r\n')
+                    self.assertEqual(reader.readline(), b'\r\n')
+                    client.sendall(body[:1])
+                    time.sleep(0.25)
+                    client.sendall(body[1:])
+                    result = read_response()
+                    self.assertEqual(result['device_id'], 'motor-%d' % index)
+                    self.assertEqual(result['level'], 'normal')
+
+                client.sendall(b'POST /assess HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{}'
+                               b'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+                self.assertEqual(read_response()['level'], 'normal')
+                self.assertEqual(read_response(), {'status': 'ok'})
+                self.assertEqual(reader.read(), b'')
         finally:
             server.shutdown()
             server.server_close()

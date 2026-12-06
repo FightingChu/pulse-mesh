@@ -1,3 +1,4 @@
+import io
 import os
 import socket
 import sys
@@ -10,6 +11,37 @@ import main
 
 
 class ServerLimitTest(unittest.TestCase):
+    def test_buffered_request_reads_share_deadline_and_restore_socket_timeout(self):
+        now = 100.0
+        connection = Mock()
+        connection.gettimeout.return_value = 5.0
+
+        class TimedStream(io.BytesIO):
+            def readinto(self, buffer):
+                nonlocal now
+                count = super().readinto(memoryview(buffer)[:1])
+                now += 1.0
+                return count
+
+        for deadline, expected in ((105.0, [5.0, 4.0, 3.0, 2.0]), (102.0, [2.0, 1.0])):
+            with self.subTest(deadline=deadline):
+                now = 100.0
+                connection.reset_mock()
+                stream = TimedStream(b'A\n{}')
+                reader = main._DeadlineReader(stream, connection)
+                reader.deadline = deadline
+                with patch.object(main.time, 'monotonic', side_effect=lambda: now), io.BufferedReader(reader, buffer_size=1) as buffered:
+                    if deadline == 105.0:
+                        self.assertEqual(buffered.readline(), b'A\n')
+                        self.assertEqual(buffered.read(2), b'{}')
+                    else:
+                        with self.assertRaises(TimeoutError):
+                            buffered.readline()
+                timeouts = [call.args[0] for call in connection.settimeout.call_args_list]
+                self.assertEqual(timeouts[::2], expected)
+                self.assertEqual(timeouts[1::2], [5.0] * len(expected))
+                self.assertTrue(stream.closed)
+
     def test_failed_connection_setup_closes_socket_and_preserves_error(self):
         server = main.BoundedThreadingHTTPServer(("127.0.0.1", 0), main.H, max_workers=1, request_timeout=0.25)
         self.addCleanup(server.server_close)
