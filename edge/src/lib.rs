@@ -483,11 +483,16 @@ pub fn read_cache(path: &Path) -> io::Result<Vec<String>> {
 pub fn flush_cache(addr: &str, path: &Path) -> usize {
     let pending = {
         let Ok(_guard) = OUTBOX_LOCK.lock() else {
+            eprintln!("cache replay: cannot read cache: offline cache lock poisoned");
             return 0;
         };
         match read_cache_snapshot(path) {
             Ok(content) => content,
-            Err(_) => return 0,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return 0,
+            Err(error) => {
+                eprintln!("cache replay: cannot read cache: {error}");
+                return 0;
+            }
         }
     };
     let mut sent = 0;
@@ -497,12 +502,20 @@ pub fn flush_cache(addr: &str, path: &Path) -> usize {
         } else {
             line.split_once('\t').unwrap_or((SAMPLE_PATH, line))
         };
-        if body.len() > MAX_RECORD_BYTES
-            || (route != SAMPLE_PATH && route != BATCH_PATH && route != DIAGNOSE_PATH)
-        {
-            return sent;
-        }
-        if !forward_to(addr, route, body) {
+        let failure = if body.len() > MAX_RECORD_BYTES {
+            Some("payload exceeds 128 KiB")
+        } else if route != SAMPLE_PATH && route != BATCH_PATH && route != DIAGNOSE_PATH {
+            Some("unsupported route")
+        } else if !forward_to(addr, route, body) {
+            Some("request not acknowledged")
+        } else {
+            None
+        };
+        if let Some(reason) = failure {
+            eprintln!(
+                "cache replay: record {} (acknowledged={sent}): {reason}",
+                sent + 1
+            );
             return sent;
         }
         sent += 1;

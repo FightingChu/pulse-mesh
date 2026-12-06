@@ -216,6 +216,7 @@ class FirmwareEdgePipeTest(unittest.TestCase):
             completed = self.run_edge(b"", "--stdin")
         self.assertNotEqual(completed.returncode, 0, completed.stdout)
         self.assertIn(b"cache replay incomplete", completed.stderr)
+        self.assertIn(b"cache replay: record 1 (acknowledged=0): request not acknowledged", completed.stderr)
         self.assertNotIn(b"input requests:", completed.stdout)
         self.assertEqual(self.cache.read_bytes(), pending)
         self.assertEqual(requests, [("/api/v1/samples", b'{"event_id":"pending"}')])
@@ -226,6 +227,60 @@ class FirmwareEdgePipeTest(unittest.TestCase):
         self.assertIn(b"cache replay: acknowledged requests=1", completed.stdout)
         self.assertEqual(replayed, requests)
         self.assertFalse(self.cache.exists())
+
+    def test_replay_failure_locates_the_record_without_exposing_payloads(self):
+        first = b'/api/v1/samples\t{"event_id":"first"}\r\n'
+        secret = b'not-for-diagnostics'
+        second = b'/api/v1/diagnose\t{"private_note":"' + secret + b'"}\n'
+        for name, invalid, status, reason in (
+            ("route", b'/unsupported-' + secret + b'\t{}\n', 201, b"unsupported route"),
+            ("oversized", b'/api/v1/samples\t' + b'x' * (128 * 1024 + 1) + b'\n', 201, b"payload exceeds 128 KiB"),
+            ("rejected", second, 503, b"request not acknowledged"),
+        ):
+            with self.subTest(case=name):
+                cache = self.folder / (name + ".jsonl")
+                original = first + invalid + b'/api/v1/samples\t{"event_id":"must-not-run"}\n'
+                cache.write_bytes(original)
+                self.environment["PULSE_CACHE_PATH"] = str(cache)
+                requests = []
+
+                class Handler(BaseHTTPRequestHandler):
+                    def do_POST(self):
+                        requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+                        self.send_response(201 if len(requests) == 1 else status)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+
+                    def log_message(self, *_):
+                        pass
+
+                with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+                    worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+                    worker.start()
+                    self.environment["PULSE_CLOUD_ADDR"] = "%s:%d" % server.server_address
+                    try:
+                        completed = self.run_edge(b"", "--stdin")
+                    finally:
+                        server.shutdown()
+                        worker.join(timeout=5)
+                self.assertEqual(completed.returncode, 1)
+                self.assertIn(b"cache replay: record 2 (acknowledged=1): " + reason, completed.stderr)
+                self.assertIn(b"cache replay incomplete", completed.stderr)
+                self.assertEqual(completed.stdout.strip(), b"cache replay: acknowledged requests=1")
+                self.assertNotIn(secret, completed.stderr)
+                self.assertEqual(cache.read_bytes(), original)
+                expected = [("/api/v1/samples", b'{"event_id":"first"}')]
+                if name == "rejected":
+                    expected.append(("/api/v1/diagnose", b'{"private_note":"' + secret + b'"}'))
+                self.assertEqual(requests, expected)
+                if name == "rejected":
+                    with receiver(201) as (address, recovered):
+                        self.environment["PULSE_CLOUD_ADDR"] = address
+                        completed = self.run_edge(b"", "--stdin")
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(completed.stderr, b"")
+                    self.assertEqual(recovered, expected + [("/api/v1/samples", b'{"event_id":"must-not-run"}')])
+                    self.assertFalse(cache.exists())
 
     def test_slow_response_headers_do_not_extend_the_confirmation_deadline(self):
         pending = b'/api/v1/samples\t{"event_id":"pending"}\n'
@@ -311,6 +366,11 @@ class FirmwareEdgePipeTest(unittest.TestCase):
                     self.assertNotEqual(completed.returncode, 0, completed.stdout)
                     self.assertIn(b"cache replay incomplete", completed.stderr)
                     self.assertNotIn(b"input requests:", completed.stdout)
+                    if name == "unknown-route":
+                        self.assertIn(b"cache replay: record 1 (acknowledged=0): unsupported route", completed.stderr)
+                    else:
+                        self.assertIn(b"cache replay: cannot read cache:", completed.stderr)
+                        self.assertNotIn(b"cache replay: record", completed.stderr)
                     if content is None:
                         self.assertTrue(path.is_dir())
                     else:
