@@ -282,6 +282,71 @@ class FirmwareEdgePipeTest(unittest.TestCase):
                     self.assertEqual(recovered, expected + [("/api/v1/samples", b'{"event_id":"must-not-run"}')])
                     self.assertFalse(cache.exists())
 
+    def test_confirmed_replay_reports_why_cache_cleanup_was_not_completed(self):
+        original = b'/api/v1/samples\t{"event_id":"confirmed"}\n'
+        appended = b'/api/v1/samples\t{"event_id":"added-during-replay"}\n'
+        cases = [
+            ("changed", original + appended, b"cache replay: cache changed during replay; retained"),
+            ("invalid-utf8", original + b"\xff\n", b"cache replay: cannot verify acknowledged cache:"),
+        ]
+        if os.name == "nt":
+            cases.append(("held-open", original, b"cache replay: cannot remove acknowledged cache:"))
+        for name, retained, message in cases:
+            with self.subTest(case=name):
+                cache = self.folder / (name + ".jsonl")
+                cache.write_bytes(original)
+                self.environment["PULSE_CACHE_PATH"] = str(cache)
+                requests = []
+                failures = []
+
+                class Handler(BaseHTTPRequestHandler):
+                    def do_POST(self):
+                        requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+                        try:
+                            if name != "held-open":
+                                cache.write_bytes(retained)
+                            self.send_response(201)
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                        except OSError as error:
+                            failures.append(str(error))
+
+                    def log_message(self, *_):
+                        pass
+
+                held = cache.open("rb") if name == "held-open" else None
+                try:
+                    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+                        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+                        worker.start()
+                        self.environment["PULSE_CLOUD_ADDR"] = "%s:%d" % server.server_address
+                        try:
+                            completed = self.run_edge(b"", "--stdin")
+                        finally:
+                            server.shutdown()
+                            worker.join(timeout=5)
+                    self.assertEqual(failures, [])
+                    self.assertEqual(completed.returncode, 1)
+                    self.assertEqual(completed.stdout.strip(), b"cache replay: acknowledged requests=1")
+                    self.assertIn(message, completed.stderr)
+                    self.assertIn(b"cache replay incomplete", completed.stderr)
+                    self.assertNotIn(b"request not acknowledged", completed.stderr)
+                    self.assertNotIn(b"added-during-replay", completed.stderr)
+                    self.assertEqual(requests, [("/api/v1/samples", b'{"event_id":"confirmed"}')])
+                    self.assertEqual(cache.read_bytes(), retained)
+                finally:
+                    if held is not None:
+                        held.close()
+                if name != "invalid-utf8":
+                    with receiver(201) as (address, recovered):
+                        self.environment["PULSE_CLOUD_ADDR"] = address
+                        completed = self.run_edge(b"", "--stdin")
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(completed.stderr, b"")
+                    self.assertEqual(recovered, [(route.decode(), body) for route, body in
+                                                (line.split(b"\t", 1) for line in retained.splitlines())])
+                    self.assertFalse(cache.exists())
+
     def test_slow_response_headers_do_not_extend_the_confirmation_deadline(self):
         pending = b'/api/v1/samples\t{"event_id":"pending"}\n'
         incoming = b'/api/v1/samples\t{"event_id":"new"}\n/api/v1/diagnose\t{"event_id":"diagnosis"}\n'

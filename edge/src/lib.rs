@@ -526,12 +526,20 @@ pub fn flush_cache(addr: &str, path: &Path) -> usize {
 
 fn remove_unchanged_cache(path: &Path, snapshot: &str) {
     let Ok(_guard) = OUTBOX_LOCK.lock() else {
+        eprintln!("cache replay: cannot verify acknowledged cache: offline cache lock poisoned");
         return;
     };
-    if let Ok(current) = read_cache_snapshot(path) {
-        if current == snapshot {
-            let _ = fs::remove_file(path);
+    match read_cache_snapshot(path) {
+        Ok(current) if current == snapshot => {
+            if let Err(error) = fs::remove_file(path) {
+                if error.kind() != io::ErrorKind::NotFound {
+                    eprintln!("cache replay: cannot remove acknowledged cache: {error}");
+                }
+            }
         }
+        Ok(_) => eprintln!("cache replay: cache changed during replay; retained"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => eprintln!("cache replay: cannot verify acknowledged cache: {error}"),
     }
 }
 

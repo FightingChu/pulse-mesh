@@ -164,6 +164,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Firmware edge regression failed' }
 
 重放停止时还会报告读取错误，或给出缓存中从 1 开始的记录序号、本次已确认请求数和停止原因，例如 `cache replay: record 2 (acknowledged=1): unsupported route`。原因区分未知路由、正文超过 128 KiB 和请求未获确认；`request not acknowledged` 可能来自连接、超时、响应格式或服务拒收，不单独断定服务端故障。读取失败时不提供记录序号，缓存缺失不报错。提示不包含路由原文或请求正文；即使前几条已获确认，中途失败仍保留整份缓存，下次从首条重试。
 
+全部请求获确认后，本地清理仍可能未完成。`cache changed during replay; retained` 表示复核发现缓存内容已变化，整份文件继续保留；`cannot verify acknowledged cache` 表示清理前无法重新读取，`cannot remove acknowledged cache` 则报告删除失败的系统错误。后两种情况应检查文件占用、权限或文件状态；已确认请求数仍有效，不代表缓存已经清除。解除占用或恢复文件可用状态后，下次仍从首条重放，全部确认且内容未变化时才清理。
+
 ## 跨语言链路回归
 
 `tools/test_pipeline.py` 使用实际 C++ 主机模拟器、Rust 网关、Go 云端可执行程序和 Python AI HTTP 服务，验证 `1e200` 幅值波形的离线缓存、上线重放、诊断告警、告警确认、云端重启恢复和重复事件去重。服务只绑定本机临时端口，缓存与日志使用临时目录；缺少可执行程序或链路失败会直接报错，不跳过验证。Windows 上测试强制终止自己的云端子进程后重启，覆盖同步日志恢复，不代表优雅退出或部署验证。
