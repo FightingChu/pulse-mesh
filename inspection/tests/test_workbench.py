@@ -40,6 +40,45 @@ class WorkbenchTest(unittest.TestCase):
         self.assertCountEqual(used, [p.relative_to(ROOT/'points').with_suffix('').as_posix() for p in (ROOT/'points').rglob('*.md')])
         self.assertEqual(len(used), len(set(used)))
 
+    def test_invalid_route_shapes_identify_the_source_without_creating_output(self):
+        root = self.folder / 'catalog'
+        (root / 'routes').mkdir(parents=True)
+        (root / 'points' / 'pump').mkdir(parents=True)
+        card = root / 'points' / 'pump' / 'bearing.md'
+        card.write_text('# 轴承\n\n观察：振动\n\n留证：读数\n\n跟进：复核', encoding='utf-8')
+        file = root / 'routes' / 'pump.json'
+        route = dict(title='泵', area='动力站', purpose='检查轴承', report='inventory')
+        cases = [
+            (None, '路线需要 JSON 对象'),
+            ([], '路线需要 JSON 对象'),
+            (route, 'points 需要检查点数组'),
+            ({**route, 'points': None}, 'points 需要检查点数组'),
+            ({**route, 'points': 'pump/bearing'}, 'points 需要检查点数组'),
+            ({**route, 'points': {'pump/bearing': True}}, 'points 需要检查点数组'),
+            ({**route, 'points': []}, '空路线'),
+            *[({**route, 'points': ['pump/bearing', ref]}, 'points[1]')
+              for ref in (7, None, 'bearing', 'pump/extra/bearing')],
+        ]
+        for index, (content, expected) in enumerate(cases):
+            with self.subTest(content=content):
+                output = self.folder / f'invalid-route-{index}.html'
+                file.write_text(json.dumps(content), encoding='utf-8')
+                hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in (file, card)}
+                stdout = io.StringIO()
+                with patch('workbench.load_catalog', side_effect=lambda: load_catalog(root)), redirect_stdout(stdout):
+                    with self.assertRaises(ValueError) as error:
+                        main(['--output', str(output)])
+                self.assertIn(str(file), str(error.exception))
+                self.assertIn(expected, str(error.exception))
+                self.assertEqual(stdout.getvalue(), '')
+                self.assertFalse(output.exists())
+                self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in hashes.items()))
+        file.write_text(json.dumps({**route, 'points': ['pump/bearing']}), encoding='utf-8')
+        loaded, = load_catalog(root)
+        self.assertEqual(loaded, {**route, 'id': 'pump', 'points': [
+            dict(id='pump/bearing', title='轴承', observe='振动', evidence='读数', action='复核'),
+        ]})
+
     def test_report_scope_and_ack_replay(self):
         hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
         with closing(load_copy(self.folder)) as db:

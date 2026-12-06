@@ -13,10 +13,16 @@ def load_catalog(root=ROOT):
     used = set()
     for file in sorted((root / 'routes').glob('*.json')):
         route = json.loads(file.read_text(encoding='utf-8'))
+        if not isinstance(route, dict):
+            raise ValueError(f'{file}: 路线需要 JSON 对象')
         if not KEY.fullmatch(file.stem) or not all(isinstance(route.get(k), str) and route[k].strip() for k in ('title', 'area', 'purpose', 'report')):
             raise ValueError(f'{file}: 路线信息不完整')
+        if not isinstance(route.get('points'), list):
+            raise ValueError(f'{file}: points 需要检查点数组')
         points = []
-        for ref in route['points']:
+        for index, ref in enumerate(route['points']):
+            if not isinstance(ref, str) or ref.count('/') != 1:
+                raise ValueError(f'{file}: points[{index}] 需要 路线/检查点 文本')
             group, name = ref.split('/')
             if group != file.stem or not KEY.fullmatch(name) or ref in used:
                 raise ValueError(f'{file}: 无效检查点 {ref}')

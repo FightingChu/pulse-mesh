@@ -75,6 +75,8 @@ JSON 字符串和字段名中的 Unicode 转义须正确配对。孤立代理项
 
 路线定义在 `routes/`，按稳定 ID 引用 `points/<路线>/` 下的检查卡及 `reports/` 下的只读 SQL。每张卡分别说明观察对象、留证内容和跟进行动。删除或更改卡片 ID 会影响旧交班单的载入。
 
+路线文件须为 JSON 对象，`points` 为非空数组，各项使用 `路线/检查点` 文本。结构或引用格式错误会指出路线文件及对应字段，数组项按从零开始的 `points[index]` 定位；校验失败时停止生成，不写输出文件或修改配置。
+
 ```powershell
 & $python -m unittest discover -s inspection/tests -v
 ```
