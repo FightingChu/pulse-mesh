@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -197,19 +197,38 @@ pub fn forward_to(addr: &str, path: &str, body: &str) -> bool {
         body.len(),
         body
     );
-    match TcpStream::connect(addr) {
-        Ok(mut stream) => {
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-            if stream.write_all(request.as_bytes()).is_err() {
-                return false;
-            }
-            read_http_success(&mut ResponseReader {
-                stream,
-                deadline: Instant::now() + Duration::from_secs(5),
-            })
-        }
-        Err(_) => false,
+    let Ok(addresses) = addr.to_socket_addrs() else {
+        return false;
+    };
+    let Some(mut stream) =
+        connect_before_deadline(addresses, Instant::now() + Duration::from_secs(5))
+    else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
     }
+    read_http_success(&mut ResponseReader {
+        stream,
+        deadline: Instant::now() + Duration::from_secs(5),
+    })
+}
+
+fn connect_before_deadline(
+    addresses: impl Iterator<Item = SocketAddr>,
+    deadline: Instant,
+) -> Option<TcpStream> {
+    for address in addresses {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        if let Ok(stream) = TcpStream::connect_timeout(&address, remaining) {
+            return (Instant::now() < deadline).then_some(stream);
+        }
+    }
+    None
 }
 
 struct ResponseReader {
@@ -1073,6 +1092,44 @@ mod tests {
         assert!(body.starts_with("[{\"event_id\":\"boot-1-sample-0\""));
         assert!(body.contains("{\"event_id\":\"boot-1-sample-1\""));
         assert!(body.ends_with("}]"));
+    }
+
+    #[test]
+    fn connection_attempts_fall_back_within_the_shared_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let refused = SocketAddr::from(([127, 0, 0, 1], 0));
+        let stream = connect_before_deadline(
+            [refused, address].into_iter(),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .expect("a refused address prevented trying the reachable candidate");
+        assert_eq!(stream.peer_addr().unwrap(), address);
+        assert!(listener.accept().is_ok());
+    }
+
+    #[test]
+    fn connection_deadline_rejects_expired_and_late_candidates() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        assert!(connect_before_deadline([address].into_iter(), Instant::now()).is_none());
+        let refused = SocketAddr::from(([127, 0, 0, 1], 0));
+        let addresses = std::iter::once(refused).chain(std::iter::once_with(|| {
+            // Present the next candidate only after the shared budget expires.
+            std::thread::sleep(Duration::from_millis(25));
+            address
+        }));
+        assert!(
+            connect_before_deadline(addresses, Instant::now() + Duration::from_millis(10))
+                .is_none()
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(connect_before_deadline(std::iter::empty(), Instant::now()).is_none());
     }
 
     #[test]
