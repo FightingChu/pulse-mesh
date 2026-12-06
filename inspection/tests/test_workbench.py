@@ -5,6 +5,8 @@ import json
 from contextlib import closing, redirect_stdout
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -122,6 +124,47 @@ class WorkbenchTest(unittest.TestCase):
             file.write_bytes(valid[file])
         self.assertEqual(load_catalog(root)[0]['points'][0]['title'], '轴承')
         self.assertEqual(load_reports(root), {'inventory': ('设备清单', 'SELECT :device AS 设备;')})
+
+    def test_report_execution_errors_identify_the_report_before_creating_output(self):
+        root = self.folder / 'query-errors'
+        (root / 'routes').mkdir(parents=True)
+        (root / 'reports').mkdir()
+        (root / 'points' / 'pump').mkdir(parents=True)
+        for name in ('workbench.py', 'catalog.py', 'journal.py', 'reports.py'):
+            shutil.copyfile(ROOT / name, root / name)
+        (root / 'routes' / 'pump.json').write_text(json.dumps({
+            'title': '泵', 'area': '动力站', 'purpose': '检查轴承', 'report': 'broken', 'points': ['pump/bearing'],
+        }), encoding='utf-8')
+        (root / 'points' / 'pump' / 'bearing.md').write_text('# 轴承\n\n观察：振动\n\n留证：读数\n\n跟进：复核', encoding='utf-8')
+        cases = [
+            ('execute', '查询错误', 'SELECT missing_column FROM samples WHERE :device IS NULL', 'no such column: missing_column'),
+            ('fetch', '数值溢出', 'WITH readings(value) AS (VALUES(1),(-9223372036854775808)) SELECT :device AS 设备, abs(value) AS 读数 FROM readings', 'integer overflow'),
+        ]
+        for phase, title, query, reason in cases:
+            with self.subTest(phase=phase):
+                file = root / 'reports' / 'broken.sql'
+                file.write_text(f'-- {title}\n{query}', encoding='utf-8')
+                sources = [*self.folder.glob('*.jsonl'), *(p for p in root.rglob('*') if p.is_file())]
+                hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in sources}
+                output = self.folder / f'query-{phase}.html'
+                expected = f'报表 {title} 执行失败: {reason}'
+                with closing(load_copy(self.folder)) as db:
+                    with self.assertRaises(ValueError) as error:
+                        run_report(db, load_reports(root)['broken'], 'motor')
+                    self.assertEqual(str(error.exception), expected)
+                    self.assertIsInstance(error.exception.__cause__, sqlite3.OperationalError)
+                    self.assertEqual(str(error.exception.__cause__), reason)
+                    recovered = run_report(db, ('有效查询', 'SELECT device, value FROM samples WHERE device=:device'), 'motor')
+                    self.assertEqual(recovered['rows'], [('motor', 4.8)])
+                completed = subprocess.run([
+                    sys.executable, '-X', 'utf8', str(root / 'workbench.py'),
+                    '--journals', str(self.folder), '--output', str(output),
+                ], capture_output=True, text=True, encoding='utf-8')
+                self.assertEqual(completed.returncode, 1)
+                self.assertEqual(completed.stdout, '')
+                self.assertEqual(completed.stderr.strip(), expected)
+                self.assertFalse(output.exists())
+                self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in hashes.items()))
 
     def test_report_scope_and_ack_replay(self):
         hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}

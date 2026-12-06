@@ -1,4 +1,5 @@
 import re
+import sqlite3
 
 from catalog import ROOT, read_source
 
@@ -14,6 +15,9 @@ def load_reports(root=ROOT):
 
 
 def run_report(db, report, device):
-    cursor = db.execute(report[1], {'device': device})
-    rows = cursor.fetchmany(501)
+    try:
+        cursor = db.execute(report[1], {'device': device})
+        rows = cursor.fetchmany(501)
+    except sqlite3.Error as error:
+        raise ValueError(f'报表 {report[0]} 执行失败: {error}') from error
     return dict(title=report[0], columns=[col[0] for col in cursor.description], rows=rows[:500], truncated=len(rows)>500)
