@@ -79,6 +79,50 @@ class WorkbenchTest(unittest.TestCase):
             dict(id='pump/bearing', title='轴承', observe='振动', evidence='读数', action='复核'),
         ]})
 
+    def test_source_parse_errors_identify_files_before_creating_output(self):
+        root = self.folder / 'sources'
+        (root / 'routes').mkdir(parents=True)
+        (root / 'reports').mkdir()
+        (root / 'points' / 'pump').mkdir(parents=True)
+        route = root / 'routes' / 'pump.json'
+        card = root / 'points' / 'pump' / 'bearing.md'
+        report = root / 'reports' / 'inventory.sql'
+        valid = {
+            route: json.dumps(dict(title='泵', area='动力站', purpose='检查轴承', report='inventory', points=['pump/bearing'])).encode(),
+            card: '# 轴承\n\n观察：振动\n\n留证：读数\n\n跟进：复核'.encode(),
+            report: '-- 设备清单\nSELECT :device AS 设备;\n'.encode(),
+        }
+        for file, content in valid.items():
+            file.write_bytes(content)
+        cases = [
+            (route, b'{"title":"pump",\n"points":[}', 'line 2 column 11', json.JSONDecodeError),
+            (route, b'{"title":"\xff"}', 'UTF-8', UnicodeDecodeError),
+            (card, b'# \xff\n\n', 'UTF-8', UnicodeDecodeError),
+            (report, b'-- title\n', '无效报表', None),
+            (report, b'', '无效报表', None),
+            (report, b'-- \xff\nSELECT :device', 'UTF-8', UnicodeDecodeError),
+        ]
+        for index, (file, content, expected, cause) in enumerate(cases):
+            with self.subTest(file=file.name, content=content):
+                file.write_bytes(content)
+                hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in valid}
+                output = self.folder / f'invalid-source-{index}.html'
+                stdout = io.StringIO()
+                with patch('workbench.load_catalog', side_effect=lambda: load_catalog(root)), \
+                        patch('workbench.load_reports', side_effect=lambda: load_reports(root)), redirect_stdout(stdout):
+                    with self.assertRaises(ValueError) as error:
+                        main(['--output', str(output)])
+                self.assertIn(str(file), str(error.exception))
+                self.assertIn(expected, str(error.exception))
+                if cause is not None:
+                    self.assertIsInstance(error.exception.__cause__, cause)
+                self.assertEqual(stdout.getvalue(), '')
+                self.assertFalse(output.exists())
+                self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in hashes.items()))
+            file.write_bytes(valid[file])
+        self.assertEqual(load_catalog(root)[0]['points'][0]['title'], '轴承')
+        self.assertEqual(load_reports(root), {'inventory': ('设备清单', 'SELECT :device AS 设备;')})
+
     def test_report_scope_and_ack_replay(self):
         hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
         with closing(load_copy(self.folder)) as db:
