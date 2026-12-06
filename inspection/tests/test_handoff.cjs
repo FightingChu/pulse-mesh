@@ -904,6 +904,102 @@ test('report filtering searches loaded columns and preserves truncation warnings
   assert.deepEqual(errors, []);
 });
 
+test('report device filtering matches exact identities across reports and printed scope', async t => {
+  const source = readFileSync(path.resolve(process.env.PULSE_WORKBENCH_HTML), 'utf8');
+  const embedded = source.match(/<script type="application\/json" id="dataset">([\s\S]*?)<\/script>/)[1];
+  const catalog = JSON.parse(embedded);
+  catalog.routes[0].report = 'readings';
+  catalog.routes[1].report = 'other';
+  const rows = [
+    ['motor-1', 10, 'PM-004'], ['motor-10', 8, 'PM-004'],
+    ['motor-1', 2, 'PM-005'], ['MOTOR-1', 5, 'PM-004'],
+    [' motor-1 ', 4, 'PM-004'], ['电机😀', 3, 'motor-1'],
+  ];
+  catalog.reports = {
+    readings: {title: '样本读数', columns: ['设备', '读数', '事件'], rows, truncated: true},
+    other: {title: '其他报表', columns: ['指标', '设备'], rows: [['温度', '电机😀']], truncated: false},
+    empty: {title: '空报表', columns: ['设备'], rows: [], truncated: false},
+  };
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true, acceptDownloads: true});
+  const errors = [];
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  await page.setContent(source.replace(embedded, () => JSON.stringify(catalog).replaceAll('<', '\\u003c')));
+  const devices = page.getByRole('combobox', {name: '筛选报表设备', exact: true});
+  const keyword = page.locator('#report-search');
+  const identities = () => page.locator('#table tbody tr td:first-child').allTextContents();
+  assert.equal(await devices.inputValue(), '');
+  assert.equal(await devices.isEnabled(), true);
+  assert.deepEqual(new Set(await devices.locator('option').evaluateAll(options => options.map(option => option.value))),
+    new Set(['', 'motor-1', 'motor-10', 'MOTOR-1', ' motor-1 ', '电机😀']));
+  assert.equal(await devices.locator('option').evaluateAll(options => options.find(option => option.value === ' motor-1 ').label), '" motor-1 "');
+  await devices.selectOption({value: 'motor-1'});
+  assert.deepEqual(await identities(), ['motor-1', 'motor-1']);
+  assert.equal(await page.locator('#report-count').textContent(), '显示 2 / 6 条');
+  await page.getByRole('button', {name: '按读数升序排序', exact: true}).click();
+  assert.deepEqual(await page.locator('#table tbody tr td:nth-child(2)').allTextContents(), ['2', '10']);
+  await keyword.fill('PM-004');
+  assert.deepEqual(await identities(), ['motor-1']);
+  await devices.selectOption({value: 'motor-10'});
+  assert.deepEqual(await identities(), ['motor-10']);
+  assert.equal(await page.locator('#table th').nth(1).getAttribute('aria-sort'), 'ascending');
+  for (const device of ['MOTOR-1', ' motor-1 ']) {
+    await devices.selectOption({value: device});
+    assert.deepEqual(await identities(), [device]);
+  }
+  await devices.selectOption({value: '电机😀'});
+  assert.equal(await page.locator('#table tbody tr').count(), 0);
+  await keyword.fill('');
+  assert.deepEqual(await identities(), ['电机😀']);
+  await devices.selectOption({value: 'motor-1'});
+  await page.locator('#routes').getByRole('button', {name: catalog.routes[1].title, exact: true}).click();
+  await page.waitForFunction(() => document.getElementById('reports').value === 'other');
+  assert.equal(await devices.inputValue(), 'motor-1');
+  assert.equal(await page.locator('#report-count').textContent(), '显示 0 / 1 条');
+  await devices.selectOption({value: '电机😀'});
+  assert.deepEqual(await page.locator('#table tbody td').allTextContents(), ['温度', '电机😀']);
+  await page.locator('#reports').selectOption('empty');
+  assert.equal(await devices.inputValue(), '电机😀');
+  assert.equal(await page.locator('#report-count').textContent(), '显示 0 / 0 条');
+  await page.locator('#reports').selectOption('readings');
+  await devices.selectOption({value: 'motor-1'});
+  await keyword.fill('PM-004');
+  assert.equal(await page.getByText('仅载入前 500 行，筛选只覆盖这些记录，可按设备重新生成报表。', {exact: true}).isVisible(), true);
+  assert.equal(await page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  }), false, 'device filtering marked handoff records as modified');
+  await page.locator('#shift').fill('夜班');
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.locator('#print-report').click();
+  await page.emulateMedia({media: 'print'});
+  assert.equal(await devices.isVisible(), false);
+  assert.match(await page.locator('#print-report-filter').innerText(), /设备筛选 · "motor-1"/);
+  assert.match(await page.locator('#print-report-filter').innerText(), /筛选关键词 · PM-004/);
+  assert.deepEqual(await identities(), ['motor-1']);
+  await page.emulateMedia({media: 'screen'});
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await devices.selectOption({value: ''});
+  assert.equal(await page.locator('#table tbody tr').count(), 4);
+  await keyword.fill('');
+  assert.deepEqual(await identities(), rows.map(row => row[0]));
+  assert.deepEqual(await page.evaluate(() => data.reports.readings.rows), rows);
+  const downloading = page.waitForEvent('download');
+  await page.locator('#export').click();
+  const chunks = [];
+  for await (const chunk of await (await downloading).createReadStream()) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), {version: 1, shift: '夜班', asset: '', entries: {}});
+  const blank = await context.newPage();
+  await blank.setContent(source.replace(embedded, () => JSON.stringify({...catalog, reports: {}})));
+  assert.equal(await blank.getByRole('combobox', {name: '筛选报表设备', exact: true}).isDisabled(), true);
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(errors, []);
+});
+
 test('report columns sort loaded rows without changing source order or inspection records', async t => {
   const source = readFileSync(path.resolve(process.env.PULSE_WORKBENCH_HTML), 'utf8');
   const embedded = source.match(/<script type="application\/json" id="dataset">([\s\S]*?)<\/script>/)[1];

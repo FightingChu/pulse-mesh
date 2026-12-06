@@ -141,13 +141,15 @@ function navigate(refresh = false) {
 function showReport() {
   const table = $('table'); table.replaceChildren(); const key = $('reports').value; const report = data.reports[key];
   if (reportSort?.report !== key) reportSort = undefined;
+  const device = $('report-device').value;
   $('report-search').disabled = !report; $('report-count').textContent = '';
   $('print-report').disabled = !report; $('print-report-title').textContent = report?.title || '';
-  $('print-report-filter').textContent = `筛选关键词 · ${$('report-search').value.trim() || '未筛选'}` + (reportSort ? ` · 排序 · ${report.columns[reportSort.column]}${reportSort.direction === 'ascending' ? '升序' : '降序'}` : '');
+  $('print-report-filter').textContent = `筛选关键词 · ${$('report-search').value.trim() || '未筛选'}` + (device ? ` · 设备筛选 · ${JSON.stringify(device)}` : '') + (reportSort ? ` · 排序 · ${report.columns[reportSort.column]}${reportSort.direction === 'ascending' ? '升序' : '降序'}` : '');
   $('source').textContent = report ? `日志范围 · ${data.device} · 时间为 UTC` : '生成时提供 --journals 即可查看日志报表。';
   if (!report) return;
   const query = $('report-search').value.trim().toLocaleLowerCase();
-  const rows = report.rows.filter(record => record.some(value => String(value ?? '—').toLocaleLowerCase().includes(query)));
+  const deviceColumn = report.columns.indexOf('设备');
+  const rows = report.rows.filter(record => (!device || record[deviceColumn] === device) && record.some(value => String(value ?? '—').toLocaleLowerCase().includes(query)));
   if (reportSort) rows.sort((left, right) => {
     const a = left[reportSort.column], b = right[reportSort.column];
     if (a === null || b === null) return Number(a === null) - Number(b === null);
@@ -175,8 +177,11 @@ function showReport() {
   table.append(grid);
 }
 for (const [key,report] of Object.entries(data.reports)) $('reports').append(new Option(report.title,key));
+const reportDevices = new Set(Object.values(data.reports).flatMap(report => report.rows.map(row => row[report.columns.indexOf('设备')])).filter(value => typeof value === 'string' && value !== ''));
+for (const device of [...reportDevices].sort(reportTextOrder.compare)) $('report-device').append(new Option(JSON.stringify(device),device));
+$('report-device').disabled = !reportDevices.size;
 $('reports').disabled = !$('reports').options.length;
-$('reports').onchange = showReport; $('report-search').oninput = showReport; $('search').oninput = listRoutes;
+$('reports').onchange = showReport; $('report-device').onchange = showReport; $('report-search').oninput = showReport; $('search').oninput = listRoutes;
 $('recorded-only').onchange = listRoutes;
 $('handoff-followup-only').onchange = updateHandoffOverview;
 function updateSheetFields() {
