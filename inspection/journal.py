@@ -15,6 +15,20 @@ def reject_json_constant(value):
     raise ValueError(f'JSON 不允许数值常量 {value}')
 
 
+def checked_json_object(pairs):
+    pending = [value for pair in pairs for value in pair]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            try:
+                value.encode('utf-8')
+            except UnicodeEncodeError as error:
+                raise ValueError('JSON 含未配对的 Unicode 代理项') from error
+        elif isinstance(value, list):
+            pending.extend(value)
+    return dict(pairs)
+
+
 class FiniteMean:
     def __init__(self):
         self.total = Fraction()
@@ -141,7 +155,7 @@ def load_copy(directory):
                             raise ValueError('记录超过 2 MiB')
                         if raw in (b'\n', b'\r\n'):
                             continue
-                        obj = json.loads(raw.decode('utf-8'), parse_constant=reject_json_constant)
+                        obj = json.loads(raw.decode('utf-8'), parse_constant=reject_json_constant, object_pairs_hook=checked_json_object)
                         if not isinstance(obj, dict):
                             raise ValueError('需要 JSON 对象')
                         consume(db, obj)

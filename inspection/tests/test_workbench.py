@@ -352,6 +352,57 @@ class WorkbenchTest(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
             path.write_bytes(original)
 
+    def test_journals_reject_unpaired_surrogates_before_ignoring_fields(self):
+        invalid_fields = [
+            r'"unused":"\ud800"',
+            r'"unused":"\udc00"',
+            r'"metadata":{"readings":[["\ud800"]]}',
+            r'"metadata":{"\udc00":"value"}',
+            r'"unused":"\ud800","unused":"replacement"',
+            r'"metadata":["\ud800"],"metadata":null',
+            r'"unused":"\ud800x\udc00"',
+            r'"device_id":"\ud800","device_id":"motor"',
+        ]
+        for name in ('samples', 'diagnoses', 'alerts'):
+            path = self.folder / (name + '.jsonl')
+            original = path.read_bytes()
+            record = original.splitlines()[0].decode('utf-8')
+            for index, fields in enumerate(invalid_fields):
+                with self.subTest(journal=name, fields=fields):
+                    path.write_text('\n' + record[:-1] + ',' + fields + '}\n', encoding='utf-8')
+                    hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in self.folder.glob('*.jsonl')}
+                    expected = f'{name}.jsonl:2: JSON 含未配对的 Unicode 代理项'
+                    with self.assertRaises(ValueError) as error:
+                        with closing(load_copy(self.folder)):
+                            pass
+                    self.assertEqual(str(error.exception), expected)
+                    if index == 0:
+                        output = self.folder / f'{name}-unpaired.html'
+                        completed = subprocess.run([
+                            sys.executable, '-X', 'utf8', str(ROOT/'workbench.py'),
+                            '--journals', str(self.folder), '--output', str(output),
+                        ], capture_output=True, text=True, encoding='utf-8')
+                        self.assertEqual(completed.returncode, 1)
+                        self.assertEqual(completed.stderr.strip(), expected)
+                        self.assertFalse(output.exists())
+                    self.assertTrue(all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in hashes.items()))
+            with self.subTest(journal=name, valid='paired and literal escapes'):
+                identity = '电机-😀-�-' + r'\ud800'
+                valid = json.loads(record)
+                valid['metadata'] = {'😀': [['😀', '�', r'\ud800', None, 1.25]]}
+                if name == 'alerts':
+                    valid['alert']['device_id'] = identity
+                else:
+                    valid['device_id'] = identity
+                for ascii_only in (True, False):
+                    encoded = json.dumps(valid, ensure_ascii=ascii_only)
+                    path.write_text(encoded[:-1] + ',"unused":"first","unused":"last"}\n', encoding='utf-8')
+                    before = path.read_bytes()
+                    with closing(load_copy(self.folder)) as db:
+                        self.assertEqual(db.execute(f'SELECT device FROM {name}').fetchall(), [(identity,)])
+                    self.assertEqual(path.read_bytes(), before)
+            path.write_bytes(original)
+
     def test_invalid_lines_and_output_collision(self):
         output = self.folder/'report.html'
         command = [sys.executable, str(ROOT/'workbench.py'), '--journals',str(self.folder),'--output',str(output)]
