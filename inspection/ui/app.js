@@ -142,14 +142,15 @@ function showReport() {
   const table = $('table'); table.replaceChildren(); const key = $('reports').value; const report = data.reports[key];
   if (reportSort?.report !== key) reportSort = undefined;
   const device = $('report-device').value;
+  const deviceColumn = report?.columns.indexOf('设备') ?? -1;
   $('report-search').disabled = !report; $('report-count').textContent = '';
+  $('report-device').disabled = !reportDevices.size || !report || deviceColumn < 0;
   $('print-report').disabled = !report; $('print-report-title').textContent = report?.title || '';
-  $('print-report-filter').textContent = `筛选关键词 · ${$('report-search').value.trim() || '未筛选'}` + (device ? ` · 设备筛选 · ${JSON.stringify(device)}` : '') + (reportSort ? ` · 排序 · ${report.columns[reportSort.column]}${reportSort.direction === 'ascending' ? '升序' : '降序'}` : '');
+  $('print-report-filter').textContent = `筛选关键词 · ${$('report-search').value.trim() || '未筛选'}` + (device && deviceColumn >= 0 ? ` · 设备筛选 · ${JSON.stringify(device)}` : '') + (reportSort ? ` · 排序 · ${report.columns[reportSort.column]}${reportSort.direction === 'ascending' ? '升序' : '降序'}` : '');
   $('source').textContent = report ? `日志范围 · ${data.device} · 时间为 UTC` : '生成时提供 --journals 即可查看日志报表。';
   if (!report) return;
   const query = $('report-search').value.trim().toLocaleLowerCase();
-  const deviceColumn = report.columns.indexOf('设备');
-  const rows = report.rows.filter(record => (!device || record[deviceColumn] === device) && record.some(value => String(value ?? '—').toLocaleLowerCase().includes(query)));
+  const rows = report.rows.filter(record => (!device || deviceColumn < 0 || record[deviceColumn] === device) && record.some(value => String(value ?? '—').toLocaleLowerCase().includes(query)));
   if (reportSort) rows.sort((left, right) => {
     const a = left[reportSort.column], b = right[reportSort.column];
     if (a === null || b === null) return Number(a === null) - Number(b === null);

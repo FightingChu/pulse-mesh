@@ -918,6 +918,7 @@ test('report device filtering matches exact identities across reports and printe
   catalog.reports = {
     readings: {title: '样本读数', columns: ['设备', '读数', '事件'], rows, truncated: true},
     other: {title: '其他报表', columns: ['指标', '设备'], rows: [['温度', '电机😀']], truncated: false},
+    summary: {title: '无设备列报表', columns: ['指标', '数值'], rows: [['温度', 4.8]], truncated: false},
     empty: {title: '空报表', columns: ['设备'], rows: [], truncated: false},
   };
   const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
@@ -961,6 +962,12 @@ test('report device filtering matches exact identities across reports and printe
   assert.equal(await page.locator('#report-count').textContent(), '显示 0 / 1 条');
   await devices.selectOption({value: '电机😀'});
   assert.deepEqual(await page.locator('#table tbody td').allTextContents(), ['温度', '电机😀']);
+  await page.locator('#reports').selectOption('summary');
+  assert.equal(await devices.inputValue(), '电机😀');
+  assert.equal(await devices.isDisabled(), true);
+  assert.equal(await page.locator('#report-count').textContent(), '显示 1 / 1 条');
+  assert.deepEqual(await page.locator('#table tbody td').allTextContents(), ['温度', '4.8']);
+  assert.doesNotMatch(await page.locator('#print-report-filter').innerText(), /设备筛选/);
   await page.locator('#reports').selectOption('empty');
   assert.equal(await devices.inputValue(), '电机😀');
   assert.equal(await page.locator('#report-count').textContent(), '显示 0 / 0 条');
