@@ -17,6 +17,8 @@ def load_reports(root=ROOT):
 def run_report(db, report, device):
     try:
         cursor = db.execute(report[1], {'device': device})
+        if cursor.description is None:
+            raise ValueError(f'报表 {report[0]} 未返回结果列，请提供查询语句')
         rows = cursor.fetchmany(501)
     except sqlite3.Error as error:
         raise ValueError(f'报表 {report[0]} 执行失败: {error}') from error

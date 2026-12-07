@@ -139,6 +139,8 @@ class WorkbenchTest(unittest.TestCase):
         cases = [
             ('execute', '查询错误', 'SELECT missing_column FROM samples WHERE :device IS NULL', 'no such column: missing_column'),
             ('fetch', '数值溢出', 'WITH readings(value) AS (VALUES(1),(-9223372036854775808)) SELECT :device AS 设备, abs(value) AS 读数 FROM readings', 'integer overflow'),
+            ('line-comment', '注释报表', '-- SELECT :device AS 设备;', None),
+            ('block-comment', '块注释报表', '/* SELECT :device AS 设备; */', None),
         ]
         for phase, title, query, reason in cases:
             with self.subTest(phase=phase):
@@ -147,15 +149,18 @@ class WorkbenchTest(unittest.TestCase):
                 sources = [*self.folder.glob('*.jsonl'), *(p for p in root.rglob('*') if p.is_file())]
                 hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in sources}
                 output = self.folder / f'query-{phase}.html'
-                expected = f'报表 {title} 执行失败: {reason}'
+                expected = f'报表 {title} 执行失败: {reason}' if reason is not None else f'报表 {title} 未返回结果列，请提供查询语句'
                 with closing(load_copy(self.folder)) as db:
                     with self.assertRaises(ValueError) as error:
                         run_report(db, load_reports(root)['broken'], 'motor')
                     self.assertEqual(str(error.exception), expected)
-                    self.assertIsInstance(error.exception.__cause__, sqlite3.OperationalError)
-                    self.assertEqual(str(error.exception.__cause__), reason)
+                    if reason is not None:
+                        self.assertIsInstance(error.exception.__cause__, sqlite3.OperationalError)
+                        self.assertEqual(str(error.exception.__cause__), reason)
                     recovered = run_report(db, ('有效查询', 'SELECT device, value FROM samples WHERE device=:device'), 'motor')
                     self.assertEqual(recovered['rows'], [('motor', 4.8)])
+                    empty = run_report(db, ('空结果', 'SELECT device AS 设备 FROM samples WHERE device=:device'), 'missing')
+                    self.assertEqual(empty, {'title': '空结果', 'columns': ['设备'], 'rows': [], 'truncated': False})
                 completed = subprocess.run([
                     sys.executable, '-X', 'utf8', str(root / 'workbench.py'),
                     '--journals', str(self.folder), '--output', str(output),
