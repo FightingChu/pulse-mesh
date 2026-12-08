@@ -1007,6 +1007,90 @@ test('report device filtering matches exact identities across reports and printe
   assert.deepEqual(errors, []);
 });
 
+test('report CSV downloads follow visible rows without changing handoff records', async t => {
+  const source = readFileSync(path.resolve(process.env.PULSE_WORKBENCH_HTML), 'utf8');
+  const embedded = source.match(/<script type="application\/json" id="dataset">([\s\S]*?)<\/script>/)[1];
+  const catalog = JSON.parse(embedded);
+  catalog.routes[0].report = 'readings';
+  const timestamp = '2026-12-08T00:00:00.123456789Z';
+  const rows = [
+    ['motor-1', 10, 'PM-1, "复核"\r\n第二行😀', timestamp],
+    ['motor-10', 9, 'PM-1', timestamp],
+    ['motor-1', -3, '=1+1', null],
+    ['motor-1', null, ' \t@SUM(1,2)', timestamp],
+    ['电机😀', 0, '正常', timestamp],
+  ];
+  const columns = ['设备', '读数', '备注,复核', '采样时间'];
+  catalog.reports = {
+    readings: {title: '设备读数', columns, rows, truncated: true},
+    summary: {title: '无设备列', columns: ['=指标', '数量'], rows: [['+SUM(1,2)', -2], ['-文本', 0]], truncated: false},
+    empty: {title: '空报表', columns, rows: [], truncated: false},
+  };
+  const browser = await chromium.launch({executablePath: process.env.PULSE_CHROME_EXE, headless: true});
+  t.after(() => browser.close());
+  const context = await browser.newContext({offline: true, acceptDownloads: true});
+  const errors = [];
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  await page.setContent(source.replace(embedded, () => JSON.stringify(catalog).replaceAll('<', '\\u003c')));
+  const button = page.getByRole('button', {name: '导出当前报表 CSV', exact: true});
+  assert.equal(await button.count(), 1);
+  const download = async key => {
+    const downloading = page.waitForEvent('download');
+    await button.click();
+    const file = await downloading;
+    assert.match(file.suggestedFilename(), new RegExp('^pulse-report-' + key + '-[0-9TZ.-]+\\.csv$'));
+    assert.equal(await file.failure(), null);
+    const chunks = [];
+    for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+    return bytes.toString('utf8');
+  };
+  const guarded = () => page.evaluate(() => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event); return event.defaultPrevented;
+  });
+  const header = '\ufeff"设备","读数","备注,复核","采样时间"\r\n';
+  await page.locator('#report-device').selectOption({value: 'motor-1'});
+  await page.getByRole('button', {name: '按读数升序排序', exact: true}).click();
+  assert.equal(await download('readings'), header +
+    '"motor-1","-3","\'=1+1",""\r\n' +
+    '"motor-1","10","PM-1, ""复核""\r\n第二行😀","' + timestamp + '"\r\n' +
+    '"motor-1","","\' \t@SUM(1,2)","' + timestamp + '"\r\n');
+  assert.match(await page.locator('#notice').textContent(), /3 条.*仅含已载入/);
+  assert.equal(await guarded(), false, 'CSV export marked handoff records as modified');
+  await page.locator('#report-search').fill('PM-1');
+  assert.equal(await download('readings'), header + '"motor-1","10","PM-1, ""复核""\r\n第二行😀","' + timestamp + '"\r\n');
+  await page.locator('#report-search').fill('没有匹配项');
+  assert.equal(await button.isEnabled(), true);
+  assert.equal(await download('readings'), header);
+  await page.locator('#report-search').fill('');
+  await page.locator('#reports').selectOption('empty');
+  assert.equal(await download('empty'), header);
+  await page.locator('#reports').selectOption('summary');
+  assert.equal(await download('summary'), '\ufeff"\'=指标","数量"\r\n"\'+SUM(1,2)","-2"\r\n"\'-文本","0"\r\n');
+  const pointId = await page.locator('#points .point').first().getAttribute('id');
+  await page.locator('#points textarea').first().fill('继续保留的现场记录');
+  await download('summary');
+  assert.equal(await guarded(), true);
+  const cdp = await context.newCDPSession(page);
+  const {targetInfo} = await cdp.send('Target.getTargetInfo');
+  await cdp.send('Browser.setDownloadBehavior', {behavior: 'deny', browserContextId: targetInfo.browserContextId});
+  const canceled = page.waitForEvent('download');
+  await button.click();
+  assert.equal(await (await canceled).failure(), 'canceled');
+  assert.equal(await guarded(), true);
+  assert.match(await page.locator('#notice').textContent(), /已请求下载.*请在下载目录确认文件/);
+  assert.deepEqual(await page.evaluate(() => sheet.entries), {[pointId]: {status: '待检查', note: '继续保留的现场记录'}});
+  assert.deepEqual(await page.evaluate(() => data.reports.readings.rows), rows);
+  const blank = await context.newPage();
+  await blank.setContent(source.replace(embedded, () => JSON.stringify({...catalog, reports: {}})));
+  assert.equal(await blank.getByRole('button', {name: '导出当前报表 CSV', exact: true}).isDisabled(), true);
+  assert.deepEqual(errors, []);
+});
+
 test('report columns sort loaded rows without changing source order or inspection records', async t => {
   const source = readFileSync(path.resolve(process.env.PULSE_WORKBENCH_HTML), 'utf8');
   const embedded = source.match(/<script type="application\/json" id="dataset">([\s\S]*?)<\/script>/)[1];

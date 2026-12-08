@@ -138,6 +138,11 @@ function navigate(refresh = false) {
   const target = allIds.has(id) ? id : route ? 'route-workbench' : undefined;
   if (target) { $(target)?.focus({preventScroll:true}); $(target)?.scrollIntoView(); }
 }
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (typeof value === 'string' && /^\s*[=+\-@]/.test(value)) text = "'" + text;
+  return '"' + text.replaceAll('"', '""') + '"';
+}
 function showReport() {
   const table = $('table'); table.replaceChildren(); const key = $('reports').value; const report = data.reports[key];
   if (reportSort?.report !== key) reportSort = undefined;
@@ -145,6 +150,7 @@ function showReport() {
   const deviceColumn = report?.columns.indexOf('设备') ?? -1;
   $('report-search').disabled = !report; $('report-count').textContent = '';
   $('report-device').disabled = !reportDevices.size || !report || deviceColumn < 0;
+  $('export-report').disabled = !report;
   $('print-report').disabled = !report; $('print-report-title').textContent = report?.title || '';
   $('print-report-filter').textContent = `筛选关键词 · ${$('report-search').value.trim() || '未筛选'}` + (device && deviceColumn >= 0 ? ` · 设备筛选 · ${JSON.stringify(device)}` : '') + (reportSort ? ` · 排序 · ${report.columns[reportSort.column]}${reportSort.direction === 'ascending' ? '升序' : '降序'}` : '');
   $('source').textContent = report ? `日志范围 · ${data.device} · 时间为 UTC` : '生成时提供 --journals 即可查看日志报表。';
@@ -157,6 +163,11 @@ function showReport() {
     const order = typeof a === 'number' && typeof b === 'number' ? a - b : reportTextOrder.compare(String(a), String(b));
     return reportSort.direction === 'ascending' ? order : -order;
   });
+  $('export-report').onclick = () => {
+    const csv = '\ufeff' + [report.columns, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+    requestDownload(csv, 'text/csv;charset=utf-8', 'pulse-report-' + key + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv');
+    $('notice').textContent = `已请求下载当前报表 CSV（${rows.length} 条）。` + (report.truncated ? '仅含已载入记录，原报表已截断。' : '') + '请在下载目录确认文件。';
+  };
   $('report-count').textContent = `显示 ${rows.length} / ${report.rows.length} 条`;
   if (report.truncated) table.append(el('p','仅载入前 500 行，筛选只覆盖这些记录，可按设备重新生成报表。'));
   if (!rows.length) { table.append(el('p',report.rows.length ? '当前报表已载入的记录中没有匹配项' : '所选范围内没有记录')); return; }
@@ -199,10 +210,13 @@ $('print').onclick = () => printView();
 $('print-handoff').onclick = () => printView('print-handoff');
 $('print-report').onclick = () => printView('print-report');
 window.addEventListener('afterprint', () => document.body.classList.remove('print-handoff', 'print-report'));
-$('export').onclick = () => {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'}));
-  const a = el('a'); a.href = url; a.download = 'pulse-inspection-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
+function requestDownload(content, type, filename) {
+  const url = URL.createObjectURL(new Blob([content], {type}));
+  const a = el('a'); a.href = url; a.download = filename;
   document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+$('export').onclick = () => {
+  requestDownload(JSON.stringify(sheet,null,2), 'application/json', 'pulse-inspection-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json');
   $('notice').textContent = '已请求下载交班单，请在下载目录确认文件。';
 };
 function checkedSheet(obj) {
